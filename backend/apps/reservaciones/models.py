@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models import Q, CheckConstraint, F
 from apps.huespedes.models import Huesped
 from apps.habitaciones.models import Habitacion
 from apps.usuarios.models import User
@@ -43,24 +44,41 @@ class Reservacion(models.Model):
     saldo_pendiente = models.DecimalField(max_digits=10, decimal_places=2, default=0, editable=False)
     fecha_checkin_real = models.DateTimeField(null=True, blank=True)
     fecha_checkout_real = models.DateTimeField(null=True, blank=True)
+    precio_noche_aplicado = models.DecimalField(
+        max_digits=10, decimal_places=2, null=False, default=0,
+        help_text="Precio por noche congelado al crear la reserva (snapshot)"
+    )
+    es_tarifa_empresa = models.BooleanField(
+        default=False,
+        help_text="Indica si el precio_noche_aplicado corresponde a tarifa empresa"
+    )
+    empresa_nombre_snapshot = models.CharField(
+        max_length=200, blank=True,
+        help_text="Nombre de la empresa snapshot al crear la reserva"
+    )
+    empresa_rif_snapshot = models.CharField(
+        max_length=20, blank=True,
+        help_text="RIF de la empresa snapshot al crear la reserva"
+    )
 
     class Meta:
         db_table = 'reservaciones'
         verbose_name = 'Reservación'
         verbose_name_plural = 'Reservaciones'
+        constraints = [
+            CheckConstraint(
+                name='check_fecha_salida_gt_entrada',
+                condition=~Q(fecha_salida__lte=F('fecha_entrada')),
+            ),
+        ]
 
     def __str__(self):
         return f"Reserva {self.id} - {self.id_huesped_titular}"
 
     def save(self, *args, **kwargs):
-        if self.fecha_entrada and self.fecha_salida:
+        if self.fecha_entrada and self.fecha_salida and not self.pk:
+            # numero_noches se calcula solo al crear; el total_habitacion usa el snapshot
             self.numero_noches = (self.fecha_salida - self.fecha_entrada).days
-
-            precio_a_usar = self.id_habitacion.precio_por_noche
-            if self.id_empresa and self.id_habitacion.precio_empresa:
-                precio_a_usar = self.id_habitacion.precio_empresa
-
-            self.total_habitacion = self.numero_noches * precio_a_usar
 
         super().save(*args, **kwargs)
 

@@ -1,58 +1,72 @@
+from decimal import Decimal
+from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils import timezone
-from django.core.exceptions import ValidationError
-from decimal import Decimal
 
-from .models import Reservacion, ReservacionHuespedes, Consumo, Pago
+from apps.bitacora.services import registrar_actividad
 from apps.habitaciones.models import Habitacion
 from apps.habitaciones.services import cambiar_estado as cambiar_estado_habitacion
 from apps.huespedes.models import Huesped
-from apps.bitacora.services import registrar_actividad
+
+from .models import Consumo, Pago, Reservacion, ReservacionHuespedes
+
 
 def to_decimal(value) -> Decimal:
     if isinstance(value, Decimal):
         return value
     return Decimal(str(value))
 
+
 def _calcular_totales(reservacion, calcular_consumos=False):
     reservacion.numero_noches = (reservacion.fecha_salida - reservacion.fecha_entrada).days
 
-    precio_a_usar = reservacion.id_habitacion.precio_por_noche
-    if reservacion.id_empresa and reservacion.id_habitacion.precio_empresa:
-        precio_a_usar = reservacion.id_habitacion.precio_empresa
+    # Usar precio snapshot (congelado al crear la reserva) en lugar de precio actual
+    precio_a_usar = (
+        reservacion.precio_noche_aplicado
+        if reservacion.precio_noche_aplicado > 0
+        else reservacion.id_habitacion.precio_por_noche
+    )
 
     reservacion.total_habitacion = reservacion.numero_noches * precio_a_usar
 
     if calcular_consumos and reservacion.pk:
-        reservacion.monto_total_consumos = reservacion.consumos.aggregate(s=models.Sum('total'))['s'] or Decimal('0.00')
+        reservacion.monto_total_consumos = (
+            reservacion.consumos.aggregate(s=models.Sum('total'))['s'] or Decimal('0.00')
+        )
     else:
         reservacion.monto_total_consumos = Decimal('0.00')
 
     reservacion.monto_total_final = reservacion.total_habitacion + reservacion.monto_total_consumos
     reservacion.saldo_pendiente = reservacion.monto_total_final - reservacion.monto_pagado
 
+
 def _validar_solapamiento(habitacion_id, fecha_entrada, fecha_salida, excluir_reserva=None):
     qs = Reservacion.objects.filter(
         id_habitacion_id=habitacion_id,
         estado__in=['Confirmada', 'EnCurso'],
         fecha_entrada__lt=fecha_salida,
-        fecha_salida__gt=fecha_entrada
+        fecha_salida__gt=fecha_entrada,
     )
     if excluir_reserva:
         qs = qs.exclude(pk=excluir_reserva.pk)
     return not qs.exists()
 
+
 def _validar_limite_credito(huesped, nuevo_total):
     if not huesped.limite_credito or huesped.limite_credito == 0:
         return
-    pendiente = Reservacion.objects.filter(
-        id_huesped_titular=huesped,
-        modalidad_pago='Crédito',
-        estado='Finalizada',
-        saldo_pendiente__gt=0
-    ).aggregate(total=models.Sum('saldo_pendiente'))['total'] or Decimal('0.00')
+    pendiente = (
+        Reservacion.objects.filter(
+            id_huesped_titular=huesped,
+            modalidad_pago='Crédito',
+            estado='Finalizada',
+            saldo_pendiente__gt=0,
+        ).aggregate(total=models.Sum('saldo_pendiente'))['total']
+        or Decimal('0.00')
+    )
     if pendiente + nuevo_total > huesped.limite_credito:
         raise ValidationError('Supera el límite de crédito autorizado.')
+
 
 @transaction.atomic
 def crear_reservacion(
@@ -67,27 +81,31 @@ def crear_reservacion(
     metodo_pago_inicial=None,
     numero_referencia_inicial='',
     monto_abonado=Decimal('0.00'),
-    usuario=None
+    usuario=None,
 ):
     try:
         titular = Huesped.objects.get(pk=id_huesped_titular)
     except Huesped.DoesNotExist:
         raise ValidationError('Huésped titular no encontrado.')
     from apps.huespedes.services import validar_disponibilidad_huesped
+
     if not validar_disponibilidad_huesped(titular.id):
         raise ValidationError('El huésped ya posee una estancia activa.')
 
     if acompanantes:
         for acomp_id in acompanantes:
             if not validar_disponibilidad_huesped(acomp_id):
-                raise ValidationError(f'El acompañante con id {acomp_id} ya posee una estancia activa.')
+                raise ValidationError(
+                    f'El acompañante con id {acomp_id} ya posee una estancia activa.'
+                )
             if acomp_id == titular.id:
                 raise ValidationError('Un acompañante no puede ser el titular.')
 
     total_personas = 1 + (len(acompanantes) if acompanantes else 0)
 
     try:
-        habitacion = Habitacion.objects.get(pk=id_habitacion)
+        # Bloqueo pesimista sobre la habitación para prevenir overbooking por condición de carrera
+        habitacion = Habitacion.objects.select_for_update().get(pk=id_habitacion)
     except Habitacion.DoesNotExist:
         raise ValidationError('Habitación no encontrada.')
     if habitacion.estado != 'Disponible':
@@ -99,7 +117,7 @@ def crear_reservacion(
     if fecha_entrada >= fecha_salida:
         raise ValidationError('La fecha de salida debe ser posterior a la de entrada.')
 
-    # Validar solapamiento
+    # Validar solapamiento bajo lock (revalidar con select_for_update)
     if not _validar_solapamiento(habitacion.id, fecha_entrada, fecha_salida):
         raise ValidationError('La habitación ya está reservada en esas fechas.')
 
@@ -107,17 +125,43 @@ def crear_reservacion(
     if modalidad_pago == 'Crédito' and not titular.credito_autorizado:
         raise ValidationError('El huésped no tiene crédito autorizado.')
 
-    # Crear reserva
+    empresa = None
+    precio_snapshot = habitacion.precio_por_noche
+    es_tarifa_empresa = False
+    empresa_nombre_snapshot = ''
+    empresa_rif_snapshot = ''
+
+    if id_empresa is not None and id_empresa != '':
+        from apps.empresas.models import Empresa
+
+        try:
+            empresa = Empresa.objects.get(pk=id_empresa, activo=True)
+        except Empresa.DoesNotExist:
+            raise ValidationError('La empresa seleccionada no existe o no está activa.')
+
+        empresa_nombre_snapshot = empresa.nombre
+        empresa_rif_snapshot = empresa.rif or ''
+
+        if habitacion.precio_empresa is not None and habitacion.precio_empresa > 0:
+            precio_snapshot = habitacion.precio_empresa
+            es_tarifa_empresa = True
+
+    # Crear reserva con snapshot de precio
     reserva = Reservacion(
         id_huesped_titular=titular,
         id_habitacion=habitacion,
-        id_empresa_id=id_empresa,
+        id_empresa=empresa,
         fecha_entrada=fecha_entrada,
         fecha_salida=fecha_salida,
         modalidad_pago=modalidad_pago,
         requiere_factura=requiere_factura,
-        estado='Confirmada'
+        estado='Confirmada',
+        precio_noche_aplicado=precio_snapshot,
+        es_tarifa_empresa=es_tarifa_empresa,
+        empresa_nombre_snapshot=empresa_nombre_snapshot,
+        empresa_rif_snapshot=empresa_rif_snapshot,
     )
+
     _calcular_totales(reserva, calcular_consumos=False)
     reserva.save()
 
@@ -125,7 +169,7 @@ def crear_reservacion(
     ReservacionHuespedes.objects.create(
         id_reservacion=reserva,
         id_huesped=titular,
-        rol='Titular'
+        rol='Titular',
     )
     # Insertar acompañantes
     if acompanantes:
@@ -134,7 +178,7 @@ def crear_reservacion(
             ReservacionHuespedes.objects.create(
                 id_reservacion=reserva,
                 id_huesped=acomp,
-                rol='Acompañante'
+                rol='Acompañante',
             )
 
     # Manejar pago inicial
@@ -144,7 +188,7 @@ def crear_reservacion(
             monto=reserva.total_habitacion,
             metodo_pago=metodo_pago_inicial,
             numero_referencia=numero_referencia_inicial,
-            id_usuario=usuario
+            id_usuario=usuario,
         )
         reserva.monto_pagado = reserva.total_habitacion
         reserva.saldo_pendiente = Decimal('0.00')
@@ -157,7 +201,7 @@ def crear_reservacion(
                 monto=monto_abonado,
                 metodo_pago=metodo_pago_inicial,
                 numero_referencia=numero_referencia_inicial,
-                id_usuario=usuario
+                id_usuario=usuario,
             )
             reserva.monto_pagado = monto_abonado
         else:
@@ -171,8 +215,14 @@ def crear_reservacion(
         reserva.saldo_pendiente = reserva.total_habitacion
 
     reserva.save()
-    registrar_actividad('Creación Reserva', f'Reserva #{reserva.id} creada para {titular}', usuario, f'Reserva-{reserva.id}')
+    registrar_actividad(
+        'Creación Reserva',
+        f'Reserva #{reserva.id} creada para {titular}',
+        usuario,
+        f'Reserva-{reserva.id}',
+    )
     return reserva
+
 
 @transaction.atomic
 def realizar_checkin(reserva_id, usuario):
@@ -187,8 +237,14 @@ def realizar_checkin(reserva_id, usuario):
     reserva.estado = 'EnCurso'
     reserva.fecha_checkin_real = timezone.now()
     reserva.save()
-    registrar_actividad('Check‑in', f'Check‑in habitación {habitacion.numero} - {reserva.id_huesped_titular}', usuario, f'Reserva-{reserva.id}')
+    registrar_actividad(
+        'Check‑in',
+        f'Check‑in habitación {habitacion.numero} - {reserva.id_huesped_titular}',
+        usuario,
+        f'Reserva-{reserva.id}',
+    )
     return reserva
+
 
 @transaction.atomic
 def realizar_checkout(reserva_id, usuario):
@@ -207,11 +263,19 @@ def realizar_checkout(reserva_id, usuario):
     reserva.estado = 'Finalizada'
     reserva.fecha_checkout_real = timezone.now()
     reserva.save()
-    registrar_actividad('Check‑out', f'Check‑out habitación {habitacion.numero} - {reserva.id_huesped_titular}', usuario, f'Reserva-{reserva.id}')
+    registrar_actividad(
+        'Check‑out',
+        f'Check‑out habitación {habitacion.numero} - {reserva.id_huesped_titular}',
+        usuario,
+        f'Reserva-{reserva.id}',
+    )
     return reserva
 
+
 @transaction.atomic
-def agregar_consumo(reserva_id, tipo, descripcion, cantidad, precio_unitario, producto=None, usuario=None):
+def agregar_consumo(
+    reserva_id, tipo, descripcion, cantidad, precio_unitario, producto=None, usuario=None
+):
     reserva = Reservacion.objects.get(pk=reserva_id)
     if reserva.estado not in ['EnCurso', 'Confirmada']:
         raise ValidationError('Solo se pueden cargar consumos a reservas en curso.')
@@ -222,42 +286,61 @@ def agregar_consumo(reserva_id, tipo, descripcion, cantidad, precio_unitario, pr
         descripcion=descripcion,
         cantidad=cantidad,
         precio_unitario=precio_unitario,
-        producto=producto
+        producto=producto,
     )
     _calcular_totales(reserva, calcular_consumos=True)
     reserva.save()
-    registrar_actividad('Consumo', f'Consumo {tipo} por ${consumo.total} agregado a reserva #{reserva.id}', usuario, f'Consumo-{consumo.id}')
+    registrar_actividad(
+        'Consumo',
+        f'Consumo {tipo} por ${consumo.total} agregado a reserva #{reserva.id}',
+        usuario,
+        f'Consumo-{consumo.id}',
+    )
     return consumo
 
+
 def registrar_pago_extra(reserva_id, monto, metodo_pago, numero_referencia='', usuario=None):
-    from decimal import Decimal
-
-    reserva = Reservacion.objects.get(pk=reserva_id)
-
-    monto = Decimal(str(monto))
-
-    if monto <= 0:
+    monto = to_decimal(monto)
+    if monto <= Decimal('0.00'):
         raise ValidationError('El monto debe ser mayor a 0.')
-    if monto > reserva.saldo_pendiente:
-        raise ValidationError(f'El monto a pagar (${monto}) supera el saldo pendiente (${reserva.saldo_pendiente}).')
-
-    if reserva.estado not in ['Confirmada', 'EnCurso']:
-        if not (reserva.estado == 'Finalizada' and reserva.modalidad_pago == 'Crédito' and reserva.saldo_pendiente > 0):
-            raise ValidationError('No se pueden registrar pagos en este estado.')
 
     with transaction.atomic():
+        try:
+            reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)
+        except Reservacion.DoesNotExist:
+            raise ValidationError('Reservación no encontrada.')
+
+        if monto > reserva.saldo_pendiente:
+            raise ValidationError(
+                f'El monto a pagar (${monto}) supera el saldo pendiente (${reserva.saldo_pendiente}).'
+            )
+
+        es_credito_finalizado = (
+            reserva.estado == 'Finalizada'
+            and reserva.modalidad_pago == 'Crédito'
+            and reserva.saldo_pendiente > Decimal('0.00')
+        )
+        if reserva.estado not in ['Confirmada', 'EnCurso'] and not es_credito_finalizado:
+            raise ValidationError('No se pueden registrar pagos en este estado.')
+
         pago = Pago.objects.create(
             id_reservacion=reserva,
             monto=monto,
             metodo_pago=metodo_pago,
             numero_referencia=numero_referencia,
-            id_usuario=usuario
+            id_usuario=usuario,
         )
-        reserva.monto_pagado += monto
+        reserva.monto_pagado = (reserva.monto_pagado or Decimal('0.00')) + monto
         reserva.saldo_pendiente = reserva.monto_total_final - reserva.monto_pagado
-        reserva.save()
-        registrar_actividad('Pago', f'Pago de ${monto} ({metodo_pago}) a reserva #{reserva.id}', usuario, f'Pago-{pago.id}')
+        reserva.save(update_fields=['monto_pagado', 'saldo_pendiente'])
+        registrar_actividad(
+            'Pago',
+            f'Pago de ${monto} ({metodo_pago}) a reserva #{reserva.id}',
+            usuario,
+            f'Pago-{pago.id}',
+        )
         return pago
+
 
 def cancelar_reservacion(reserva_id, motivo, acta='', usuario=None):
     reserva = Reservacion.objects.get(pk=reserva_id)
@@ -267,8 +350,14 @@ def cancelar_reservacion(reserva_id, motivo, acta='', usuario=None):
     reserva.motivo_cancelacion = motivo
     reserva.acta = acta
     reserva.save()
-    registrar_actividad('Cancelación', f'Reserva #{reserva.id} cancelada: {motivo}', usuario, f'Reserva-{reserva.id}')
+    registrar_actividad(
+        'Cancelación',
+        f'Reserva #{reserva.id} cancelada: {motivo}',
+        usuario,
+        f'Reserva-{reserva.id}',
+    )
     return reserva
+
 
 def marcar_noshow(reserva_id, motivo, acta='', usuario=None):
     reserva = Reservacion.objects.get(pk=reserva_id)
@@ -280,8 +369,14 @@ def marcar_noshow(reserva_id, motivo, acta='', usuario=None):
     reserva.motivo_cancelacion = motivo
     reserva.acta = acta
     reserva.save()
-    registrar_actividad('No‑show', f'Reserva #{reserva.id} no-show: {motivo}', usuario, f'Reserva-{reserva.id}')
+    registrar_actividad(
+        'No‑show',
+        f'Reserva #{reserva.id} no-show: {motivo}',
+        usuario,
+        f'Reserva-{reserva.id}',
+    )
     return reserva
+
 
 def obtener_resumen_para_checkout(reserva):
     return {
