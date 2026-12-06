@@ -12,6 +12,13 @@ class HabitacionSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['id']
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # P0-11: el estado solo se cambia por el endpoint de transiciones,
+        # nunca por un PUT/PATCH directo sobre la habitación.
+        if isinstance(self.instance, Habitacion):
+            self.fields['estado'].read_only = True
+
     def get_imagen_url(self, obj):
         if obj.imagen:
             return obj.imagen.url
@@ -96,4 +103,3 @@ class CambioEstadoSerializer(serializers.Serializer):
     estado = serializers.ChoiceField(choices=Habitacion.ESTADO)
     notas = serializers.CharField(required=False, allow_blank=True)
     es_emergencia = serializers.BooleanField(default=False)
-    pasar_a_limpia = serializers.BooleanField(default=False)

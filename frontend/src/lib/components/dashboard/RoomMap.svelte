@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { apiFetch } from '$lib/services/api';
+    import { cambiarEstadoHabitacion } from '$lib/services/habitaciones';
+    import { toast } from '$lib/stores/toast';
     import Modal from '$components/ui/Modal.svelte';
     import Button from '$components/ui/Button.svelte';
     import Icon from '$components/ui/Icons.svelte';
@@ -16,13 +17,15 @@
 
     interface Props {
         habitaciones: Habitacion[];
+        onrefresh?: () => void | Promise<void>;
     }
 
-    let { habitaciones }: Props = $props();
+    let { habitaciones, onrefresh }: Props = $props();
 
     let filtroActivo = $state<string>('todas');
     let habSeleccionada = $state<Habitacion | null>(null);
     let mostrarModal = $state(false);
+    let cambiando = $state(false);
 
     const estadoClases: Record<string, string> = {
         'Disponible': 'bg-hotel-success/10 border-hotel-success/40 text-hotel-success-light hover:bg-hotel-success/20',
@@ -85,14 +88,17 @@
     }
 
     async function cambiarEstado(habId: number, nuevoEstado: string) {
+        if (cambiando) return;
+        cambiando = true;
         try {
-            await apiFetch(`/habitaciones/${habId}/cambiar-estado/`, {
-                method: 'POST',
-                body: JSON.stringify({ estado: nuevoEstado }),
-            });
-            window.location.reload();
+            await cambiarEstadoHabitacion(habId, nuevoEstado);
+            toast.success(`Habitación actualizada a ${nuevoEstado}.`);
+            cerrarPopup();
+            await onrefresh?.();
         } catch (e: any) {
-            alert('Error: ' + (e.message || 'No se pudo cambiar el estado'));
+            toast.error(e.message || 'No se pudo cambiar el estado');
+        } finally {
+            cambiando = false;
         }
     }
 </script>
@@ -187,10 +193,10 @@
                             </span>
                         </Button>
                     </a>
-                    <Button variant="secondary" size="md" onclick={() => cambiarEstado(habSeleccionada!.id, 'Mantenimiento')}>Mantenimiento</Button>
-                    <Button variant="danger" size="md" onclick={() => cambiarEstado(habSeleccionada!.id, 'Obra')}>Enviar a Obra</Button>
+                    <Button variant="secondary" size="md" disabled={cambiando} onclick={() => cambiarEstado(habSeleccionada!.id, 'Mantenimiento')}>Mantenimiento</Button>
+                    <Button variant="danger" size="md" disabled={cambiando} onclick={() => cambiarEstado(habSeleccionada!.id, 'Obra')}>Enviar a Obra</Button>
                 {:else if habSeleccionada.estado === 'Limpieza'}
-                    <Button variant="success" size="md" onclick={() => cambiarEstado(habSeleccionada!.id, 'Disponible')}>
+                    <Button variant="success" size="md" disabled={cambiando} onclick={() => cambiarEstado(habSeleccionada!.id, 'Disponible')}>
                         <span class="flex items-center gap-1.5">
                             <Icon name="check" class="w-4 h-4" />
                             Marcar como Disponible
@@ -201,11 +207,8 @@
                         <Button variant="gold" size="md">Ver reservación</Button>
                     </a>
                 {:else if habSeleccionada.estado === 'Mantenimiento' || habSeleccionada.estado === 'Obra'}
-                    <Button variant="success" size="md" onclick={() => cambiarEstado(habSeleccionada!.id, 'Limpieza')}>
+                    <Button variant="success" size="md" disabled={cambiando} onclick={() => cambiarEstado(habSeleccionada!.id, 'Limpieza')}>
                         Finalizar → Limpieza
-                    </Button>
-                    <Button variant="secondary" size="md" onclick={() => cambiarEstado(habSeleccionada!.id, 'Disponible')}>
-                        Finalizar → Disponible
                     </Button>
                 {/if}
                 <Button variant="ghost" size="md" onclick={cerrarPopup}>Cerrar</Button>

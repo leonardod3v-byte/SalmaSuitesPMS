@@ -1,8 +1,20 @@
 import os
+import secrets
 from pathlib import Path
+
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def env_bool(nombre: str, default: bool = False) -> bool:
+    """Lee una variable de entorno booleana de forma tolerante."""
+    valor = os.environ.get(nombre)
+    if valor is None:
+        return default
+    return valor.strip().lower() in ('1', 'true', 'yes', 'on')
+
 
 env_path = BASE_DIR / '.env'
 if env_path.exists():
@@ -13,10 +25,35 @@ if env_path.exists():
                 key, value = line.split('=', 1)
                 os.environ.setdefault(key, value)
 
-SECRET_KEY = os.environ.get('SECRET_KEY') or '49(2lnui!j3w39=xg(g-n)_4dns_zs%8wj-t_m!@drg@z=xok&'
-DEBUG = os.environ.get('DEBUG', 'True') == 'True'
+# --- SEGURIDAD BASE (P0-2) ---
+# Producción por defecto: DEBUG solo se activa explícitamente.
+DEBUG = env_bool('DEBUG', False)
 
-ALLOWED_HOSTS = ['*'] if DEBUG else os.environ.get('ALLOWED_HOSTS', '*').split(',')
+SECRET_KEY = os.environ.get('SECRET_KEY', '').strip()
+if not SECRET_KEY:
+    if DEBUG:
+        # Clave efímera solo para desarrollo: las sesiones se invalidan al reiniciar.
+        SECRET_KEY = secrets.token_urlsafe(50)
+    else:
+        raise ImproperlyConfigured(
+            'SECRET_KEY es obligatoria cuando DEBUG=False. '
+            'Defínela en el entorno (nunca en el repositorio).'
+        )
+
+# Sin comodines: siempre una lista explícita de hosts.
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.environ.get('ALLOWED_HOSTS', '').split(',')
+    if host.strip()
+]
+if not ALLOWED_HOSTS:
+    if DEBUG:
+        ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]']
+    else:
+        raise ImproperlyConfigured(
+            'ALLOWED_HOSTS debe estar definida explícitamente cuando DEBUG=False '
+            '(por ejemplo: "salmasuites.onrender.com").'
+        )
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -74,12 +111,25 @@ TEMPLATES = [
     },
 ]
 
-DATABASES = {
-    'default': dj_database_url.config(
-        default=f'sqlite:///{BASE_DIR.parent / "database" / "db.sqlite3"}',
-        conn_max_age=600,
+# --- BASE DE DATOS (P0-3) ---
+# En producción DATABASE_URL es obligatoria: nunca caer a SQLite en silencio.
+DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
+if DATABASE_URL:
+    DATABASES = {
+        'default': dj_database_url.parse(DATABASE_URL, conn_max_age=600),
+    }
+elif DEBUG:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR.parent / 'database' / 'db.sqlite3',
+        }
+    }
+else:
+    raise ImproperlyConfigured(
+        'DATABASE_URL es obligatoria cuando DEBUG=False. '
+        'No se usa SQLite como respaldo en producción.'
     )
-}
 
 AUTH_USER_MODEL = 'usuarios.User'
 

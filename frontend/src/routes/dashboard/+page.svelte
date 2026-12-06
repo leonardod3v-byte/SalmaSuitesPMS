@@ -54,6 +54,14 @@
         } catch { }
     }
 
+    // Refresco tras cambiar el estado de una habitación desde el mapa.
+    async function refrescarTrasCambioHabitacion() {
+        await refrescarSoloKPIs();
+        try {
+            actividades = await apiFetch<any[]>('/bitacora/actividades/?limit=20');
+        } catch { }
+    }
+
     onMount(() => {
         cargarDatos();
 
@@ -146,7 +154,7 @@
         </section>
 
         <section>
-            <RoomMap habitaciones={habitaciones} />
+            <RoomMap habitaciones={habitaciones} onrefresh={refrescarTrasCambioHabitacion} />
         </section>
     </div>
 {/if}

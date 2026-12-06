@@ -3,6 +3,7 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
+from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from .models import Habitacion
 from .serializers import HabitacionSerializer, CambioEstadoSerializer
@@ -51,30 +52,38 @@ def detalle_habitacion(request, pk):
 @permission_classes([IsAuthenticated])
 def cambiar_estado_habitacion(request, pk):
     habitacion = get_object_or_404(Habitacion, pk=pk)
+
     serializer = CambioEstadoSerializer(data=request.data)
-    if serializer.is_valid():
-        estado = serializer.validated_data['estado']
-        notas = serializer.validated_data.get('notas', '')
-        es_emergencia = serializer.validated_data.get('es_emergencia', False)
-        pasar_a_limpia = serializer.validated_data.get('pasar_a_limpia', False)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        try:
-            if estado == 'Limpia':
-                services.marcar_como_limpia(habitacion)
-            elif estado in ['Mantenimiento', 'Obra']:
-                if estado == 'Mantenimiento':
-                    services.iniciar_mantenimiento(habitacion, notas, es_emergencia)
-                else:
-                    services.iniciar_obra(habitacion, notas, es_emergencia)
-            elif estado in ['Sucia', 'Limpia'] and habitacion.estado in ['Mantenimiento', 'Obra']:
-                services.finalizar_mantenimiento_obra(habitacion, pasar_a_limpia)
-            else:
-                services.cambiar_estado(habitacion, estado, notas=notas, es_emergencia=es_emergencia, pasar_a_limpia=pasar_a_limpia)
+    datos = serializer.validated_data
+    estado = datos['estado']
+    notas = datos.get('notas', '')
+    es_emergencia = datos.get('es_emergencia', False)
 
-            return Response(HabitacionSerializer(habitacion).data)
-        except ValueError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        # Despacho explícito: la máquina de estados vive en services.cambiar_estado.
+        if estado == 'Mantenimiento':
+            habitacion = services.iniciar_mantenimiento(
+                habitacion, notas, es_emergencia, usuario=request.user
+            )
+        elif estado == 'Obra':
+            habitacion = services.iniciar_obra(
+                habitacion, notas, es_emergencia, usuario=request.user
+            )
+        else:
+            habitacion = services.cambiar_estado(
+                habitacion, estado, notas=notas,
+                es_emergencia=es_emergencia, usuario=request.user
+            )
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    except ValidationError as exc:
+        mensaje = exc.messages[0] if getattr(exc, 'messages', None) else str(exc)
+        return Response({'error': mensaje}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response(HabitacionSerializer(habitacion).data)
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
