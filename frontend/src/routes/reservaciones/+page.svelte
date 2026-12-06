@@ -96,13 +96,10 @@
     async function descargarRegistroSemanal() {
         try {
             const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api';
-            const token = localStorage.getItem('auth_token');
             const fecha = semanaInicio.toISOString().split('T')[0];
 
             const res = await fetch(`${apiUrl}/reportes/registro-reservaciones/?fecha=${fecha}`, {
-                headers: {
-                    'Authorization': `Token ${token}`
-                }
+                credentials: 'include'
             });
 
             if (!res.ok) {

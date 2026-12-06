@@ -35,21 +35,12 @@
 
     if (auth.user) return;
 
-    const tokenLocal = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
-
-    if (!tokenLocal) {
-      auth.init(null);
-      redirigirAlLogin();
-      return;
-    }
-
+    // La sesión vive en una cookie HttpOnly: si el backend la rechaza,
+    // no hay sesión y se redirige al login.
     try {
       const user = await apiFetch<User>('/auth/profile/');
       auth.init(user);
     } catch {
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('auth_token');
-      }
       auth.init(null);
       redirigirAlLogin();
     }

@@ -21,31 +21,27 @@ export const auth = {
     async hydrate(): Promise<void> {
         if (user) return;
 
-        if (typeof window !== 'undefined') {
-            const token = localStorage.getItem('auth_token');
-            if (token) {
-                try {
-                    const profile = await apiFetch<User>('/auth/profile/');
-                    user = profile;
-                } catch {
-                    localStorage.removeItem('auth_token');
-                }
-            }
+        try {
+            const profile = await apiFetch<User>('/auth/profile/');
+            user = profile;
+        } catch {
+            user = null;
+        } finally {
+            loading = false;
         }
     },
 
     async login(username: string, password: string): Promise<User> {
         loading = true;
         try {
-            const data = await apiFetch<{ token: string; user: User }>('/auth/login/', {
+            // El backend deja la sesión en una cookie HttpOnly; el token
+            // nunca viaja en el JSON ni se guarda en localStorage.
+            const data = await apiFetch<{ user: User }>('/auth/login/', {
                 method: 'POST',
                 body: JSON.stringify({ username, password }),
-            } as any);
+            });
 
             user = data.user;
-            if (typeof window !== 'undefined') {
-                localStorage.setItem('auth_token', data.token);
-            }
             return data.user;
         } finally {
             loading = false;
@@ -59,10 +55,6 @@ export const auth = {
         }
 
         user = null;
-
-        if (typeof window !== 'undefined') {
-            localStorage.removeItem('auth_token');
-        }
 
         await invalidateAll();
         await goto('/login', { replaceState: true });

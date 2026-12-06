@@ -21,6 +21,9 @@ node_modules/
 .env.local
 .env.*.local
 !.env.example
+AGENTS.md
+PLAN_MEJORAS.md
+estructura_proyecto.txt
 
 # ============================================================
 # Backend (Django)

@@ -1,8 +1,17 @@
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api';
 
-function getToken(): string | null {
-    if (typeof window === 'undefined') return null;
-    return localStorage.getItem('auth_token');
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
+
+/**
+ * El backend expone un token CSRF en la cookie `csrftoken` (no HttpOnly).
+ * El patrón double-submit exige enviarlo de vuelta en `X-CSRFToken` para
+ * peticiones mutables autenticadas por cookie.
+ */
+export function getCsrfToken(): string | null {
+    if (typeof document === 'undefined') return null;
+
+    const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
 }
 
 export async function apiFetch<T = unknown>(
@@ -14,9 +23,7 @@ export async function apiFetch<T = unknown>(
     } = {}
 ): Promise<T> {
     const url = `${API_URL}${path}`;
-
-    const isPublicRoute = path.includes('/auth/login') || path.includes('/auth/register') || path.includes('/auth/password-reset');
-    const token = isPublicRoute ? null : getToken();
+    const method = (options.method ?? 'GET').toUpperCase();
 
     const headers: Record<string, string> = {};
 
@@ -24,8 +31,11 @@ export async function apiFetch<T = unknown>(
         headers['Content-Type'] = 'application/json';
     }
 
-    if (token) {
-        headers['Authorization'] = `Token ${token}`;
+    if (!SAFE_METHODS.has(method)) {
+        const csrfToken = getCsrfToken();
+        if (csrfToken) {
+            headers['X-CSRFToken'] = csrfToken;
+        }
     }
 
     if (options.headers) {
@@ -33,8 +43,9 @@ export async function apiFetch<T = unknown>(
     }
 
     const config: RequestInit = {
-        method: options.method ?? 'GET',
+        method,
         headers,
+        // La sesión vive en una cookie HttpOnly; nunca se lee desde JS.
         credentials: 'include',
         body: options.body ?? undefined,
     };

@@ -92,10 +92,9 @@
         if (!reservacion) return;
         try {
             const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api';
-            const token = localStorage.getItem('auth_token');
 
             const res = await fetch(`${apiUrl}/reportes/hoja-huesped/${reservacion.id}/`, {
-                headers: { 'Authorization': `Token ${token}` }
+                credentials: 'include'
             });
 
             if (!res.ok) throw new Error('Error al generar la hoja');

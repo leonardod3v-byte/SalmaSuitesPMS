@@ -87,6 +87,9 @@ MIDDLEWARE = [
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
+    # CSRF explícito para peticiones autenticadas por cookie (P0-1).
+    # Las vistas DRF son csrf_exempt, así que la validación vive en este middleware.
+    'apps.usuarios.middleware.CookieAuthCSRFMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
@@ -142,7 +145,9 @@ USE_THOUSAND_SEPARATOR = False
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
-MEDIA_URL = 'media/'
+# El slash inicial es obligatorio: sin él, obj.imagen.url devuelve
+# "media/..." y el frontend concatena mal la URL (P2-5).
+MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
@@ -180,18 +185,43 @@ CORS_ALLOW_HEADERS = [
 
 CSRF_TRUSTED_ORIGINS = os.environ.get(
     'CSRF_ORIGINS',
-    'https://salma-suites-pms.vercel.app,http://localhost:5173,http://127.0.0.1:5173'
+    'https://salma-suites-pms.vercel.app,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173'
 ).split(',')
 
-# Cookies para Producción (Vercel + Render)
+# --- Cookies de autenticación y CSRF ---
+# Producción (Vercel + Render) es cross-site: SameSite=None + Secure.
+# En desarrollo (localhost con puertos distintos) SameSite=Lax y sin Secure
+# permite usar la cookie sobre HTTP. Todo es configurable por entorno.
+AUTH_COOKIE_SECURE = env_bool('AUTH_COOKIE_SECURE', not DEBUG)
+AUTH_COOKIE_SAMESITE = os.environ.get(
+    'AUTH_COOKIE_SAMESITE',
+    'Lax' if DEBUG else 'None',
+).strip() or ('Lax' if DEBUG else 'None')
+
 SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SAMESITE = 'None'
-SESSION_COOKIE_SECURE = True
-CSRF_COOKIE_SAMESITE = 'None'
-CSRF_COOKIE_SECURE = True
+SESSION_COOKIE_SAMESITE = AUTH_COOKIE_SAMESITE
+SESSION_COOKIE_SECURE = AUTH_COOKIE_SECURE
+CSRF_COOKIE_HTTPONLY = False
+CSRF_COOKIE_SAMESITE = AUTH_COOKIE_SAMESITE
+CSRF_COOKIE_SECURE = AUTH_COOKIE_SECURE
 
 AUTH_TOKEN_COOKIE_NAME = 'auth_token'
 AUTH_TOKEN_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
+
+# Reset de contraseña (P0-9): códigos/tokens en BD, no en LocMemCache.
+PASSWORD_RESET_CODE_TTL_MINUTES = int(os.environ.get('PASSWORD_RESET_CODE_TTL_MINUTES', '15'))
+PASSWORD_RESET_TOKEN_TTL_MINUTES = int(os.environ.get('PASSWORD_RESET_TOKEN_TTL_MINUTES', '10'))
+PASSWORD_RESET_MAX_ATTEMPTS = int(os.environ.get('PASSWORD_RESET_MAX_ATTEMPTS', '5'))
+# Ventana anti-abuso para solicitudes de código.
+PASSWORD_RESET_REQUEST_WINDOW_MINUTES = int(
+    os.environ.get('PASSWORD_RESET_REQUEST_WINDOW_MINUTES', '15')
+)
+PASSWORD_RESET_MAX_REQUESTS_PER_WINDOW = int(
+    os.environ.get('PASSWORD_RESET_MAX_REQUESTS_PER_WINDOW', '5')
+)
+PASSWORD_RESET_MAX_TOKENS_PER_REQUEST = int(
+    os.environ.get('PASSWORD_RESET_MAX_TOKENS_PER_REQUEST', '5')
+)
 
 EMAIL_BACKEND = "anymail.backends.mailjet.EmailBackend"
 ANYMAIL = {

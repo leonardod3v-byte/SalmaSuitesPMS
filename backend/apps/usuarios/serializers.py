@@ -1,9 +1,14 @@
+from django.contrib.auth import authenticate
 from rest_framework import serializers
-from .models import User
+
 from apps.utils import (
-    validar_email, validar_telefono, validar_nombre,
+    validar_email,
+    validar_nombre,
+    validar_telefono,
     validar_username,
 )
+
+from .models import User
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -28,13 +33,32 @@ class UserCreateUpdateSerializer(serializers.ModelSerializer):
         return validar_username(value)
 
     def validate_email(self, value):
-        return validar_email(value)
+        value = validar_email(value)
+        if not value:
+            return value
+
+        qs = User.objects.filter(email__iexact=value)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(
+                'Ya existe un usuario con ese correo electrónico.'
+            )
+        return value
 
     def validate_phone(self, value):
         return validar_telefono(value)
 
     def validate_nombre_completo(self, value):
         return validar_nombre(value, campo="nombre completo")
+
+    def validate(self, data):
+        # P1-17: la contraseña es obligatoria al crear; en edición es opcional.
+        if self.instance is None and not data.get('password'):
+            raise serializers.ValidationError(
+                {'password': 'La contraseña es obligatoria para crear un usuario.'}
+            )
+        return data
 
     def create(self, validated_data):
         password = validated_data.pop('password', None)
@@ -51,6 +75,12 @@ class UserCreateUpdateSerializer(serializers.ModelSerializer):
         if password:
             instance.set_password(password)
         instance.save()
+
+        if password:
+            # Al cambiar la contraseña, todas las sesiones previas dejan de ser válidas.
+            from rest_framework.authtoken.models import Token
+
+            Token.objects.filter(user=instance).delete()
         return instance
 
 
@@ -59,23 +89,21 @@ class LoginSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True)
 
     def validate(self, data):
-        from django.contrib.auth import authenticate
-        from django.contrib.auth import get_user_model
-        User = get_user_model()
-
-        try:
-            user_obj = User.objects.get(username=data['username'])
-        except User.DoesNotExist:
+        # P1-16: autenticar primero evita filtrar por tiempo si el usuario existe.
+        user = authenticate(
+            request=self.context.get('request'),
+            username=data.get('username'),
+            password=data.get('password'),
+        )
+        if user is None:
             raise serializers.ValidationError('Usuario o contraseña incorrectos.')
 
-        if not user_obj.is_active:
-            raise serializers.ValidationError('Tu cuenta ha sido desactivada. Contacta al administrador.')
+        # ModelBackend ya rechaza inactivos, pero se mantiene la comprobación
+        # explícita después de autenticar (defensa en profundidad).
+        if not user.is_active:
+            raise serializers.ValidationError('Usuario o contraseña incorrectos.')
 
-        user = authenticate(**data)
-        if user:
-            return user
-
-        raise serializers.ValidationError('Usuario o contraseña incorrectos.')
+        return user
 
 
 class CambioPasswordSerializer(serializers.Serializer):

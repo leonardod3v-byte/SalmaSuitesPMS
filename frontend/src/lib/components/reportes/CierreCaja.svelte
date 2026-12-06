@@ -44,10 +44,9 @@
     async function abrirPDF() {
         try {
             const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api';
-            const token = localStorage.getItem('auth_token');
 
             const res = await fetch(`${apiUrl}/reportes/cierre-caja-pdf/?fecha=${fecha}`, {
-                headers: { 'Authorization': `Token ${token}` }
+                credentials: 'include'
             });
 
             if (!res.ok) throw new Error('Error al generar el PDF');

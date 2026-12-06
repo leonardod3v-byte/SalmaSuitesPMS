@@ -1,13 +1,18 @@
-from rest_framework.decorators import api_view, permission_classes, parser_classes
-from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
-from rest_framework import status
+import logging
+
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
-from .models import Habitacion
-from .serializers import HabitacionSerializer, CambioEstadoSerializer
+from rest_framework import status
+from rest_framework.decorators import api_view, parser_classes, permission_classes
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
 from . import services
+from .models import Habitacion
+from .serializers import CambioEstadoSerializer, HabitacionSerializer
+
+logger = logging.getLogger(__name__)
 
 
 @api_view(['GET', 'POST'])
@@ -21,13 +26,16 @@ def lista_habitaciones(request):
         return Response(serializer.data)
 
     elif request.method == 'POST':
-        print("DATA:", request.data)
-        print("FILES:", request.FILES)
+        logger.debug(
+            'Creando habitación. Campos: %s. Archivos: %s',
+            sorted(request.data.keys()),
+            sorted(request.FILES.keys()),
+        )
         serializer = HabitacionSerializer(data=request.data)
         if serializer.is_valid():
             habitacion = serializer.save()
             return Response(HabitacionSerializer(habitacion).data, status=status.HTTP_201_CREATED)
-        print("ERRORS:", serializer.errors)
+        logger.warning('Errores creando habitación: %s', serializer.errors)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 @api_view(['GET', 'PUT', 'PATCH'])

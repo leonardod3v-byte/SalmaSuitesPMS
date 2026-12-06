@@ -59,9 +59,14 @@ class HuespedSerializer(serializers.ModelSerializer):
         return validar_numero_documento(value, tipo)
 
     def validate(self, data):
+        # La unicidad es por (tipo, número), igual que la constraint del modelo.
         tipo = data.get('tipo_documento')
         numero = data.get('numero_documento')
         instance = self.instance
+
+        if instance:
+            tipo = tipo or instance.tipo_documento
+            numero = numero or instance.numero_documento
 
         if tipo and numero:
             qs = Huesped.objects.filter(tipo_documento=tipo, numero_documento=numero)

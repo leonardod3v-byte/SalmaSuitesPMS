@@ -7,7 +7,7 @@ class Huesped(models.Model):
     ESTADO_CIVIL = [('Soltero', 'Soltero'), ('Casado', 'Casado'), ('Divorciado', 'Divorciado'), ('Viudo', 'Viudo'), ('Concubino', 'Concubino')]
 
     tipo_documento = models.CharField(max_length=1, choices=TIPO_DOCUMENTO)
-    numero_documento = models.CharField(max_length=20, unique=True)
+    numero_documento = models.CharField(max_length=20)
     nombres = models.CharField(max_length=100)
     apellidos = models.CharField(max_length=100)
     fecha_nacimiento = models.DateField()
@@ -31,6 +31,12 @@ class Huesped(models.Model):
         db_table = 'huespedes'
         verbose_name = 'Huésped'
         verbose_name_plural = 'Huéspedes'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['tipo_documento', 'numero_documento'],
+                name='uniq_huesped_documento_por_tipo',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.nombres} {self.apellidos}"

@@ -5,6 +5,7 @@
     import InputHotel from '$components/ui/Input.svelte';
     import Select from '$components/ui/Select.svelte';
     import Button from '$components/ui/Button.svelte';
+    import { getCsrfToken } from '$lib/services/api';
     import { fetchHabitacion } from '$lib/services/habitaciones';
     import type { Habitacion } from '$lib/types/habitacion';
 
@@ -111,10 +112,10 @@
             const url = id ? `/habitaciones/${id}/` : '/habitaciones/';
             const method = id ? 'PATCH' : 'POST';
 
-            const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
+            const csrfToken = getCsrfToken();
             const res = await fetch(`${import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api'}${url}`, {
                 method,
-                headers: token ? { 'Authorization': `Token ${token}` } : {},
+                headers: csrfToken ? { 'X-CSRFToken': csrfToken } : {},
                 body: formData,
                 credentials: 'include',
             });
