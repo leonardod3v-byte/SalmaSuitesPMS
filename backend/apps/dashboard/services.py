@@ -1,8 +1,9 @@
-from django.utils import timezone
+from django.core.cache import cache
 from datetime import date, timedelta
 from decimal import Decimal
 from django.db.models import Sum, Count, Q
 
+from apps.cache_utils import KEY_DASHBOARD_KPIS, KEY_DASHBOARD_OCUPACION_SEMANAL, TTL_DASHBOARD
 from apps.habitaciones.models import Habitacion
 from apps.reservaciones.models import Reservacion
 from apps.reservaciones.models import Pago
@@ -10,39 +11,46 @@ from apps.huespedes.models import Huesped
 from apps.inventario.services import productos_bajos
 
 
-def obtener_kpis():
-    hoy = date.today()
+def _resumen_habitaciones():
+    """Totales de habitaciones en una sola consulta agregada."""
+    return Habitacion.objects.aggregate(
+        total=Count('id'),
+        mantenimiento_obra=Count('id', filter=Q(estado__in=['Mantenimiento', 'Obra'])),
+        ocupadas=Count('id', filter=Q(estado='Ocupada')),
+    )
 
-    # Ocupación real
-    total_habitaciones = Habitacion.objects.count()
-    en_mantenimiento_obra = Habitacion.objects.filter(estado__in=['Mantenimiento', 'Obra']).count()
+
+def _calcular_kpis(hoy: date):
+    resumen = _resumen_habitaciones()
+    total_habitaciones = resumen['total'] or 0
+    en_mantenimiento_obra = resumen['mantenimiento_obra'] or 0
     disponibles = total_habitaciones - en_mantenimiento_obra
-    ocupadas = Habitacion.objects.filter(estado='Ocupada').count()
+    ocupadas = resumen['ocupadas'] or 0
     ocupacion_pct = round((ocupadas / disponibles) * 100, 1) if disponibles > 0 else 0
 
     # Check-in hoy
     checkins_hoy = Reservacion.objects.filter(fecha_checkin_real__date=hoy, estado='EnCurso').count()
 
-    # Flujo de caja hoy
-    pagos_hoy = Pago.objects.filter(fecha_hora__date=hoy)
-    total_efectivo = pagos_hoy.filter(metodo_pago='Efectivo').aggregate(t=Sum('monto'))['t'] or Decimal('0.00')
-    total_tarjeta = pagos_hoy.filter(metodo_pago='Tarjeta').aggregate(t=Sum('monto'))['t'] or Decimal('0.00')
-    total_pago_movil = pagos_hoy.filter(metodo_pago='PagoMovil').aggregate(t=Sum('monto'))['t'] or Decimal('0.00')
+    # Flujo de caja hoy: un solo aggregate con sumas filtradas por método.
+    flujo = Pago.objects.filter(fecha_hora__date=hoy).aggregate(
+        efectivo=Sum('monto', filter=Q(metodo_pago='Efectivo')),
+        tarjeta=Sum('monto', filter=Q(metodo_pago='Tarjeta')),
+        pago_movil=Sum('monto', filter=Q(metodo_pago='PagoMovil')),
+    )
+    total_efectivo = flujo['efectivo'] or Decimal('0.00')
+    total_tarjeta = flujo['tarjeta'] or Decimal('0.00')
+    total_pago_movil = flujo['pago_movil'] or Decimal('0.00')
     flujo_total = total_efectivo + total_tarjeta + total_pago_movil
 
-    from apps.reservaciones.models import ReservacionHuespedes
-
-    vip_ids = Reservacion.objects.filter(
-        estado='EnCurso'
-    ).values_list('id_huesped_titular_id', flat=True).distinct()
-
-    acompanantes_ids = ReservacionHuespedes.objects.filter(
-        id_reservacion__estado='EnCurso',
-        rol='Acompañante'
-    ).values_list('id_huesped_id', flat=True).distinct()
-
-    todos_ids = set(vip_ids) | set(acompanantes_ids)
-    total_vip = Huesped.objects.filter(id__in=todos_ids, categoria='VIP').count()
+    # Titulares y acompañantes alojados en una sola consulta (distinct).
+    total_vip = Huesped.objects.filter(
+        Q(reservaciones_titular__estado='EnCurso')
+        | Q(
+            reservacionhuespedes__id_reservacion__estado='EnCurso',
+            reservacionhuespedes__rol='Acompañante',
+        ),
+        categoria='VIP',
+    ).distinct().count()
 
     try:
         productos_bajos_count = productos_bajos()
@@ -69,30 +77,44 @@ def obtener_kpis():
     }
 
 
-def obtener_ocupacion_semanal():
+def obtener_kpis():
     hoy = date.today()
-    lunes = hoy - timedelta(days=hoy.weekday())
-    domingo = lunes + timedelta(days=6)
+    cache_key = KEY_DASHBOARD_KPIS.format(fecha=hoy.isoformat())
+    data = cache.get(cache_key)
+    if data is None:
+        data = _calcular_kpis(hoy)
+        cache.set(cache_key, data, TTL_DASHBOARD)
+    return data
 
-    total_habitaciones = Habitacion.objects.count()
-    en_mantenimiento_obra = Habitacion.objects.filter(estado__in=['Mantenimiento', 'Obra']).count()
+
+def _calcular_ocupacion_semanal(hoy: date, lunes: date, domingo: date):
+    resumen = _resumen_habitaciones()
+    total_habitaciones = resumen['total'] or 0
+    en_mantenimiento_obra = resumen['mantenimiento_obra'] or 0
     disponibles_base = total_habitaciones - en_mantenimiento_obra
+
+    # Una sola consulta para todo el rango: se calcula la ocupación de cada
+    # día en Python en lugar de lanzar 7 consultas con joins.
+    reservas = list(
+        Reservacion.objects.filter(
+            fecha_entrada__lte=domingo,
+            fecha_salida__gte=lunes + timedelta(days=1),
+        ).values_list('id_habitacion_id', 'fecha_entrada', 'fecha_salida', 'estado')
+    )
 
     resultados = []
     for i in range(7):
         dia = lunes + timedelta(days=i)
-        if dia <= hoy:
-            ocupadas = Habitacion.objects.filter(
-                reservaciones__fecha_entrada__lte=dia,
-                reservaciones__fecha_salida__gte=dia + timedelta(days=1),
-                reservaciones__estado__in=['EnCurso', 'Finalizada', 'Confirmada']
-            ).distinct().count()
-        else:
-            ocupadas = Habitacion.objects.filter(
-                reservaciones__fecha_entrada__lte=dia,
-                reservaciones__fecha_salida__gte=dia + timedelta(days=1),
-                reservaciones__estado='Confirmada'
-            ).distinct().count()
+        estados_validos = (
+            {'EnCurso', 'Finalizada', 'Confirmada'} if dia <= hoy else {'Confirmada'}
+        )
+        ocupadas = len({
+            habitacion_id
+            for habitacion_id, entrada, salida, estado in reservas
+            if estado in estados_validos
+            and entrada <= dia
+            and salida >= dia + timedelta(days=1)
+        })
 
         pct = round((ocupadas / disponibles_base) * 100, 1) if disponibles_base > 0 else 0
         resultados.append({
@@ -105,6 +127,19 @@ def obtener_ocupacion_semanal():
 
     promedio = round(sum(r['porcentaje'] for r in resultados) / 7, 1)
     return {'semana': lunes.isoformat(), 'dias': resultados, 'promedio': promedio}
+
+
+def obtener_ocupacion_semanal():
+    hoy = date.today()
+    lunes = hoy - timedelta(days=hoy.weekday())
+    domingo = lunes + timedelta(days=6)
+
+    cache_key = KEY_DASHBOARD_OCUPACION_SEMANAL.format(semana=lunes.isoformat())
+    data = cache.get(cache_key)
+    if data is None:
+        data = _calcular_ocupacion_semanal(hoy, lunes, domingo)
+        cache.set(cache_key, data, TTL_DASHBOARD)
+    return data
 
 
 def proximos_checkouts():

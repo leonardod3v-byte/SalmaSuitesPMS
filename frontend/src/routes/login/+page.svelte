@@ -80,7 +80,7 @@
       </div>
       <div class="space-y-0.5">
         <h1 class="font-display text-4xl font-bold tracking-tighter text-hotel-text-primary">
-          SalmaSuites<span class="text-hotel-gold">VIP</span>
+          SalmaSuites<span class="text-hotel-gold">PMS</span>
         </h1>
         <p class="text-[10px] tracking-[0.3em] uppercase text-hotel-text-tertiary font-bold">
           Property Management System

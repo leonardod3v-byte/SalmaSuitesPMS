@@ -84,8 +84,14 @@ class ReservacionSerializer(serializers.ModelSerializer):
         return "#9E9E9E"
 
     def get_acompanantes(self, obj):
-        qs = obj.huespedes_secundarios.filter(rol='Acompañante').select_related('id_huesped__ocupacion')
-        return ReservacionHuespedesSerializer(qs, many=True).data
+        # El listado usa Prefetch(to_attr=...) para resolver los acompañantes
+        # en una sola consulta; el detalle individual cae al queryset normal.
+        acompanantes = getattr(obj, 'acompanantes_filtrados', None)
+        if acompanantes is None:
+            acompanantes = obj.huespedes_secundarios.filter(
+                rol='Acompañante'
+            ).select_related('id_huesped__ocupacion')
+        return ReservacionHuespedesSerializer(acompanantes, many=True).data
 
 
 class ConsumoSerializer(serializers.ModelSerializer):

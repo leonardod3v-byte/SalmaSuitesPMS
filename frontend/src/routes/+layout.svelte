@@ -6,8 +6,7 @@
   import Sidebar from '$components/ui/Sidebar.svelte';
   import Header from '$components/ui/Header.svelte';
   import Toast from '$components/ui/Toast.svelte';
-  import { auth, type User } from '$stores/auth.svelte';
-  import { apiFetch } from '$lib/services/api';
+  import { auth } from '$stores/auth.svelte';
 
   let { children, data } = $props();
 
@@ -27,35 +26,30 @@
     goto('/login', { replaceState: true });
   }
 
-  async function verificarSesion() {
+  function sincronizarSesion() {
+    // La sesión ya viene resuelta desde +layout.server.ts (cookie HttpOnly →
+    // /auth/profile). Se reutiliza data.user y no se repite la petición.
+    if (data?.user) {
+      if (!auth.user || auth.user.id !== data.user.id) {
+        auth.init(data.user);
+      }
+      return;
+    }
+
     if (isPublicPage) {
       if (!auth.user) auth.init(null);
       return;
     }
 
-    if (auth.user) return;
-
-    // La sesión vive en una cookie HttpOnly: si el backend la rechaza,
-    // no hay sesión y se redirige al login.
-    try {
-      const user = await apiFetch<User>('/auth/profile/');
-      auth.init(user);
-    } catch {
+    if (!auth.user) {
       auth.init(null);
       redirigirAlLogin();
     }
   }
 
-  onMount(() => {
-    if (data?.user && !auth.user) {
-      auth.init(data.user);
-    }
-    verificarSesion();
-  });
+  onMount(sincronizarSesion);
 
-  afterNavigate(() => {
-    verificarSesion();
-  });
+  afterNavigate(sincronizarSesion);
 </script>
 
 <Toast />

@@ -150,12 +150,12 @@
   <div class="relative w-full max-w-md transition-opacity duration-500 {mounted ? 'opacity-100' : 'opacity-0'}">
 
     <div class="flex items-center justify-center gap-2 mb-10">
-        <div class="flex items-center justify-center w-16 h-16 rounded-full border-2 border-hotel-gold/30 bg-hotel-gold/5">
+        <div class="flex items-center justify-center w-16 h-16 rounded border-2 border-hotel-gold/30 bg-hotel-gold/5">
             <Icon name="lock" class="w-8 h-8 text-hotel-gold" />
         </div>
         <div class="space-y-0.5">
             <h1 class="font-display text-4xl font-bold tracking-tighter text-hotel-text-primary">
-                SalmaSuites<span class="text-hotel-gold">VIP</span>
+                SalmaSuites<span class="text-hotel-gold">PMS</span>
             </h1>
             <p class="text-[10px] tracking-[0.3em] uppercase text-hotel-text-tertiary font-bold">
                 Recuperación de Acceso

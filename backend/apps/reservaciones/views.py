@@ -2,19 +2,38 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
+from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError
 from datetime import datetime
 
-from .models import Reservacion, Consumo, Pago
+from .models import Reservacion, Consumo, Pago, ReservacionHuespedes
 from .serializers import ReservacionSerializer, ConsumoSerializer, PagoSerializer
 from . import services
+
+
+def _reservaciones_con_detalle():
+    """Queryset base para listados: evita N+1 en titular, habitación, empresa y acompañantes."""
+    acompanantes = ReservacionHuespedes.objects.filter(
+        rol='Acompañante'
+    ).select_related('id_huesped__ocupacion')
+
+    return Reservacion.objects.select_related(
+        'id_huesped_titular__ocupacion', 'id_habitacion', 'id_empresa'
+    ).prefetch_related(
+        Prefetch(
+            'huespedes_secundarios',
+            queryset=acompanantes,
+            to_attr='acompanantes_filtrados',
+        )
+    )
+
 
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def lista_reservaciones(request):
     if request.method == 'GET':
-        qs = Reservacion.objects.select_related('id_huesped_titular', 'id_habitacion', 'id_empresa').all()
+        qs = _reservaciones_con_detalle().all()
 
         estado = request.query_params.get('estado')
         if estado:
@@ -67,7 +86,7 @@ def lista_reservaciones(request):
 @api_view(['GET', 'PUT', 'PATCH'])
 @permission_classes([IsAuthenticated])
 def detalle_reservacion(request, pk):
-    reserva = get_object_or_404(Reservacion, pk=pk)
+    reserva = get_object_or_404(_reservaciones_con_detalle(), pk=pk)
     if request.method == 'GET':
         serializer = ReservacionSerializer(reserva)
         return Response(serializer.data)

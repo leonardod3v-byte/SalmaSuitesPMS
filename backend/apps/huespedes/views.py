@@ -26,7 +26,7 @@ DOCUMENTO_DUPLICADO_ERROR = (
 @permission_classes([IsAuthenticated])
 def lista_huespedes(request):
     if request.method == 'GET':
-        qs = Huesped.objects.all()
+        qs = Huesped.objects.select_related('ocupacion').all()
 
         search = request.query_params.get('search', '').strip()
         if search:
@@ -115,7 +115,7 @@ def exportar_huespedes_xls(request):
     """
     Exporta todos los huéspedes a un archivo Excel (.xlsx).
     """
-    qs = Huesped.objects.all().order_by('apellidos', 'nombres')
+    qs = Huesped.objects.select_related('ocupacion').all().order_by('apellidos', 'nombres')
 
     wb = Workbook()
     ws = wb.active

@@ -1,5 +1,6 @@
 import logging
 
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -7,6 +8,12 @@ from rest_framework.decorators import api_view, parser_classes, permission_class
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+
+from apps.cache_utils import (
+    KEY_HABITACIONES,
+    KEY_HABITACIONES_DISPONIBLES,
+    TTL_CATALOGOS,
+)
 
 from . import services
 from .models import Habitacion
@@ -21,9 +28,13 @@ logger = logging.getLogger(__name__)
 def lista_habitaciones(request):
     if request.method == 'GET':
         estado = request.query_params.get('estado')
-        habitaciones = services.listar_habitaciones(estado=estado)
-        serializer = HabitacionSerializer(habitaciones, many=True)
-        return Response(serializer.data)
+        cache_key = KEY_HABITACIONES.format(estado=estado or 'todas')
+        data = cache.get(cache_key)
+        if data is None:
+            habitaciones = services.listar_habitaciones(estado=estado)
+            data = HabitacionSerializer(habitaciones, many=True).data
+            cache.set(cache_key, data, TTL_CATALOGOS)
+        return Response(data)
 
     elif request.method == 'POST':
         logger.debug(
@@ -102,6 +113,9 @@ def verificar_disponibilidad(request, pk):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def listar_disponibles_view(request):
-    habitaciones = Habitacion.objects.filter(estado='Disponible').order_by('piso', 'numero')
-    serializer = HabitacionSerializer(habitaciones, many=True)
-    return Response(serializer.data)
+    data = cache.get(KEY_HABITACIONES_DISPONIBLES)
+    if data is None:
+        habitaciones = Habitacion.objects.filter(estado='Disponible').order_by('piso', 'numero')
+        data = HabitacionSerializer(habitaciones, many=True).data
+        cache.set(KEY_HABITACIONES_DISPONIBLES, data, TTL_CATALOGOS)
+    return Response(data)
