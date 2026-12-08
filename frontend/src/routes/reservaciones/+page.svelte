@@ -7,6 +7,8 @@
     import Loading from '$components/ui/Loading.svelte';
     import Tabs from '$components/ui/Tabs.svelte';
     import DatePicker from '$components/ui/DatePicker.svelte';
+    import Input from '$components/ui/Input.svelte';
+    import Select from '$components/ui/Select.svelte';
     import Icon from '$components/ui/Icons.svelte';
     import BookingCalendar from '$components/reservaciones/BookingCalendar.svelte';
     import ReservaForm from '$components/reservaciones/ReservaForm.svelte';
@@ -26,36 +28,43 @@
     let fechaDesde = $state('');
     let fechaHasta = $state('');
     let filtroEstado = $state<string>('todas');
+    let filtroHabitacion = $state<string>('todas');
+    let busqueda = $state('');
 
     let mostrarForm = $state(false);
 
-    function getLunes(): Date {
-        const hoy = new Date();
-        const dia = hoy.getDay();
+    const ESTADOS = ['Confirmada', 'EnCurso', 'Finalizada', 'Cancelada', 'NoShow'];
+
+    const pad = (n: number) => String(n).padStart(2, '0');
+
+    /** Fecha YYYY-MM-DD en calendario LOCAL (toISOString() usa UTC y desplaza días). */
+    function fechaISO(d: Date): string {
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
+
+    function getLunes(base: Date = new Date()): Date {
+        const dia = base.getDay();
         const diff = dia === 0 ? -6 : 1 - dia;
-        const lunes = new Date(hoy);
-        lunes.setDate(hoy.getDate() + diff);
-        lunes.setHours(0, 0, 0, 0);
+        const lunes = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+        lunes.setDate(lunes.getDate() + diff);
         return lunes;
     }
 
     async function cargarReservaciones() {
         cargando = true;
+        error = '';
         try {
-            let params = [];
-            if (fechaDesde) params.push(`desde=${fechaDesde}`);
-            if (fechaHasta) params.push(`hasta=${fechaHasta}`);
-
-            const query = params.length > 0 ? `?${params.join('&')}` : '';
-
+            // Se cargan todas las reservas y todos los filtros se aplican en
+            // cliente: así el calendario y la lista comparten exactamente el
+            // mismo conjunto sin depender de una recarga del servidor.
             const [r, h] = await Promise.all([
-                fetchReservaciones(query),
+                fetchReservaciones(),
                 fetchHabitaciones(),
             ]);
             reservaciones = r;
             habitaciones = h;
-        } catch (e: any) {
-            error = e.message;
+        } catch (e: unknown) {
+            error = e instanceof Error ? e.message : 'Error al cargar reservaciones';
         } finally {
             cargando = false;
         }
@@ -65,38 +74,58 @@
         cargarReservaciones();
     });
 
-    function filtrarPorFecha() {
-        cargarReservaciones();
+    // ── Navegación del calendario ───────────────────────────────────────────
+    // OJO: las instancias de Date no son proxies reactivos en Svelte 5.
+    // Hay que REASIGNAR una fecha nueva; mutar con setDate() no invalida
+    // el $state y la vista no se actualizaría.
+    function cambiarSemana(deltaSemanas: number) {
+        semanaInicio = new Date(
+            semanaInicio.getFullYear(),
+            semanaInicio.getMonth(),
+            semanaInicio.getDate() + deltaSemanas * 7
+        );
+    }
+
+    function irAHoy() {
+        semanaInicio = getLunes();
+    }
+
+    /** Lleva la semana visible a la que contiene la fecha indicada (YYYY-MM-DD). */
+    function irASemanaDe(fecha: string) {
+        const [y, m, d] = fecha.split('-').map(Number);
+        if (!y || !m || !d) return;
+        semanaInicio = getLunes(new Date(y, m - 1, d));
+    }
+
+    /** Al cambiar un extremo del rango, salta a la semana donde empieza el filtro. */
+    function onCambioRango() {
+        const referencia = fechaDesde || fechaHasta;
+        if (referencia) irASemanaDe(referencia);
     }
 
     function limpiarFiltros() {
         fechaDesde = '';
         fechaHasta = '';
         filtroEstado = 'todas';
-        cargarReservaciones();
+        filtroHabitacion = 'todas';
+        busqueda = '';
+        semanaInicio = getLunes();
     }
 
     async function refrescar() {
         await cargarReservaciones();
     }
 
-    function onCeldaClick(habNum: string, fecha: string) {
-        const reserva = reservaciones.find(r => {
-            const entrada = new Date(r.fecha_entrada + 'T12:00:00');
-            const salida = new Date(r.fecha_salida + 'T12:00:00');
-            const clic = new Date(fecha + 'T12:00:00');
-            return r.habitacion_numero === habNum && clic >= entrada && clic < salida;
-        });
-
-        if (reserva) {
-            goto(`/reservaciones/${reserva.id}`);
+    function onCeldaClick(_habNum: string, _fecha: string, reservaId: number | null) {
+        if (reservaId !== null) {
+            goto(`/reservaciones/${reservaId}`);
         }
     }
 
     async function descargarRegistroSemanal() {
         try {
             const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api';
-            const fecha = semanaInicio.toISOString().split('T')[0];
+            const fecha = fechaISO(semanaInicio);
 
             const res = await fetch(`${apiUrl}/reportes/registro-reservaciones/?fecha=${fecha}`, {
                 credentials: 'include'
@@ -117,12 +146,81 @@
         }
     }
 
-    // Filtrado local por estado
-    let filtradas = $derived(
-        filtroEstado === 'todas'
-            ? reservaciones
-            : reservaciones.filter(r => r.estado === filtroEstado)
+    // ── Filtros (una sola fuente de verdad para calendario y lista) ────────
+    let filtradas = $derived.by(() => {
+        const texto = busqueda.trim().toLowerCase();
+
+        return reservaciones.filter(r => {
+            if (filtroEstado !== 'todas' && r.estado !== filtroEstado) return false;
+
+            if (filtroHabitacion !== 'todas' && r.habitacion_numero !== filtroHabitacion) return false;
+
+            // Solapamiento por rango: la reserva ocupa [entrada, salida).
+            if (fechaDesde && r.fecha_salida < fechaDesde) return false;
+            if (fechaHasta && r.fecha_entrada > fechaHasta) return false;
+
+            if (texto) {
+                const buscable = [
+                    r.huesped_nombre,
+                    r.huesped_documento,
+                    r.habitacion_numero,
+                    r.empresa_nombre,
+                    `#${r.id}`,
+                ]
+                    .filter((v): v is string => Boolean(v))
+                    .join(' ')
+                    .toLowerCase();
+
+                if (!buscable.includes(texto)) return false;
+            }
+
+            return true;
+        });
+    });
+
+    let tieneFiltros = $derived(
+        filtroEstado !== 'todas' ||
+        filtroHabitacion !== 'todas' ||
+        busqueda.trim() !== '' ||
+        fechaDesde !== '' ||
+        fechaHasta !== ''
     );
+
+    const opcionesEstado = $derived([
+        { value: 'todas', label: 'Todos los estados' },
+        ...ESTADOS.map(e => ({ value: e, label: e === 'EnCurso' ? 'En Curso' : e })),
+    ]);
+
+    const opcionesHabitacion = $derived([
+        { value: 'todas', label: 'Todas las habitaciones' },
+        ...habitaciones
+            .slice()
+            .sort((a, b) => a.numero.localeCompare(b.numero, 'es', { numeric: true }))
+            .map(h => ({ value: h.numero, label: `Hab. ${h.numero} — ${h.categoria_tipo}` })),
+    ]);
+
+    // Estructura estable para el calendario: al filtrar por habitación,
+    // el calendario muestra únicamente esa fila (no solo sus reservas).
+    const habitacionesCalendario = $derived(
+        habitaciones
+            .filter(h => filtroHabitacion === 'todas' || h.numero === filtroHabitacion)
+            .map(h => ({
+                numero: h.numero,
+                tipo_nombre: h.categoria_tipo,
+                piso: h.piso,
+            }))
+    );
+
+    const rangoSemana = $derived.by(() => {
+        const fin = new Date(
+            semanaInicio.getFullYear(),
+            semanaInicio.getMonth(),
+            semanaInicio.getDate() + 6
+        );
+        const fmt = (d: Date) =>
+            d.toLocaleDateString('es-VE', { day: '2-digit', month: 'short', year: 'numeric' });
+        return `${fmt(semanaInicio)} — ${fmt(fin)}`;
+    });
 
     // Colores para el badge del estado
     const estadoClases: Record<string, string> = {
@@ -143,7 +241,7 @@
     <title>Reservaciones | SalmaSuitesPMS</title>
 </svelte:head>
 
-<PageHeader title="Reservaciones" subtitle="{reservaciones.length} reservas en el sistema">
+<PageHeader title="Reservaciones" subtitle="{filtradas.length} de {reservaciones.length} reservas">
     <div class="flex items-center gap-2">
         <Button variant="secondary" size="md" onclick={descargarRegistroSemanal}>
             <span class="flex items-center gap-1.5">
@@ -171,40 +269,92 @@
 {:else}
     <div class="space-y-6">
 
-        <!-- Barra de Filtros -->
-        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 p-4 rounded-2xl bg-hotel-surface/40 border border-hotel-border">
-            <div class="flex flex-wrap items-end gap-3">
-                <div class="w-full sm:w-auto">
-                    <DatePicker label="Desde" bind:value={fechaDesde} />
+        <!-- Barra de Filtros (afecta al calendario y a la lista) -->
+        <div class="space-y-3 p-4 rounded-2xl bg-hotel-surface/40 border border-hotel-border">
+            <div class="flex flex-col xl:flex-row xl:items-end gap-3">
+                <div class="w-full xl:flex-1">
+                    <Input
+                        type="search"
+                        placeholder="Buscar huésped, documento, habitación, empresa o #reserva..."
+                        bind:value={busqueda}
+                    />
                 </div>
-                <div class="w-full sm:w-auto">
-                    <DatePicker label="Hasta" bind:value={fechaHasta} />
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full xl:w-auto">
+                    <div class="min-w-48">
+                        <Select label="Estado" bind:value={filtroEstado} options={opcionesEstado} placeholder="" />
+                    </div>
+                    <div class="min-w-52">
+                        <Select label="Habitación" bind:value={filtroHabitacion} options={opcionesHabitacion} placeholder="" />
+                    </div>
                 </div>
-                <Button variant="gold" size="md" onclick={filtrarPorFecha}>
-                    <Icon name="search" class="w-4 h-4" />
-                </Button>
-                {#if fechaDesde || fechaHasta}
-                    <Button variant="ghost" size="md" onclick={limpiarFiltros}>Limpiar</Button>
-                {/if}
             </div>
 
-            <div class="flex items-center gap-2">
-                <Tabs
-                    tabs={[{ key: 'calendario', label: 'Calendario' }, { key: 'lista', label: 'Lista' }]}
-                    active={vista}
-                    onchange={(k: string) => vista = k as 'calendario' | 'lista'}
-                />
+            <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
+                <div class="flex flex-wrap items-end gap-3">
+                    <div class="w-full sm:w-44">
+                        <DatePicker label="Desde" bind:value={fechaDesde} onchange={onCambioRango} />
+                    </div>
+                    <div class="w-full sm:w-44">
+                        <DatePicker label="Hasta" bind:value={fechaHasta} onchange={onCambioRango} />
+                    </div>
+                    <Button variant="gold" size="md" onclick={onCambioRango}>
+                        <span class="flex items-center gap-1.5">
+                            <Icon name="search" class="w-4 h-4" />
+                            <span class="hidden sm:inline">Aplicar</span>
+                        </span>
+                    </Button>
+                    {#if tieneFiltros}
+                        <Button variant="ghost" size="md" onclick={limpiarFiltros}>Limpiar</Button>
+                    {/if}
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <Tabs
+                        tabs={[{ key: 'calendario', label: 'Calendario' }, { key: 'lista', label: 'Lista' }]}
+                        active={vista}
+                        onchange={(k: string) => vista = k as 'calendario' | 'lista'}
+                    />
+                </div>
             </div>
         </div>
 
         {#if vista === 'calendario'}
+            <!-- Navegación de semanas -->
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-2">
+                <div class="flex items-center gap-2">
+                    <Button variant="secondary" size="sm" onclick={() => cambiarSemana(-1)}>
+                        <span class="flex items-center gap-1">
+                            <Icon name="chevron-left" class="w-4 h-4" />
+                            <span class="hidden sm:inline">Anterior</span>
+                        </span>
+                    </Button>
+                    <Button variant="ghost" size="sm" onclick={irAHoy}>Hoy</Button>
+                    <Button variant="secondary" size="sm" onclick={() => cambiarSemana(1)}>
+                        <span class="flex items-center gap-1">
+                            <span class="hidden sm:inline">Siguiente</span>
+                            <Icon name="chevron-right" class="w-4 h-4" />
+                        </span>
+                    </Button>
+                    <p class="ml-1 text-[10px] font-black uppercase tracking-widest text-hotel-text-tertiary">{rangoSemana}</p>
+                </div>
+
+                <p class="text-[10px] font-bold uppercase tracking-widest text-hotel-text-tertiary">
+                    {filtradas.length} {filtradas.length === 1 ? 'reserva' : 'reservas'} tras los filtros
+                </p>
+            </div>
+
+            {#if filtradas.length === 0 && tieneFiltros}
+                <div class="px-4 py-3 rounded-xl bg-hotel-surface border border-hotel-border text-center">
+                    <p class="text-[11px] font-bold uppercase tracking-widest text-hotel-text-tertiary">
+                        Ninguna reserva coincide con los filtros aplicados
+                    </p>
+                </div>
+            {/if}
+
             <BookingCalendar
-                reservas={reservaciones}
-                habitaciones={habitaciones.map(h => ({
-                    numero: h.numero,
-                    tipo_nombre: h.categoria_tipo,
-                    piso: h.piso,
-                }))}
+                reservas={filtradas}
+                habitaciones={habitacionesCalendario}
                 semanaInicio={semanaInicio}
                 onCeldaClick={onCeldaClick}
             />
@@ -221,7 +371,7 @@
                     >
                         Todas ({reservaciones.length})
                     </button>
-                    {#each ['Confirmada', 'EnCurso', 'Finalizada', 'Cancelada', 'NoShow'] as estado}
+                    {#each ESTADOS as estado}
                         {@const count = reservaciones.filter(r => r.estado === estado).length}
                         {#if count > 0}
                             <button
@@ -319,10 +469,10 @@
                                 <tr>
                                     <td colspan="7" class="p-10 text-center">
                                         <p class="text-hotel-text-tertiary text-xs uppercase tracking-widest mb-2">
-                                            No hay reservas {filtroEstado !== 'todas' ? `en estado "${filtroEstado}"` : 'registradas'}
+                                            No hay reservas {filtroEstado !== 'todas' ? `en estado "${filtroEstado}"` : 'con los filtros aplicados'}
                                         </p>
-                                        {#if filtroEstado !== 'todas'}
-                                            <Button variant="ghost" size="sm" onclick={() => filtroEstado = 'todas'}>Ver todas</Button>
+                                        {#if tieneFiltros}
+                                            <Button variant="ghost" size="sm" onclick={limpiarFiltros}>Ver todas</Button>
                                         {/if}
                                     </td>
                                 </tr>

@@ -10,6 +10,7 @@
         min = '',
         max = '',
         id = getUniqueId(),
+        onchange,
     }: {
         value?: string;
         label?: string;
@@ -18,6 +19,7 @@
         min?: string;
         max?: string;
         id?: string;
+        onchange?: (e: Event) => void;
     } = $props();
 
     let fechaFormateada = $derived(
@@ -42,7 +44,7 @@
         bind:value
         {min}
         {max}
-        onchange={() => error = ''}
+        onchange={(e) => { error = ''; onchange?.(e); }}
         class="w-full rounded-lg px-4 py-3.5 text-sm bg-hotel-bg text-hotel-text-primary border {error ? 'border-hotel-error' : 'border-hotel-border'} outline-none focus:border-hotel-gold focus:ring-4 focus:ring-hotel-gold/10"
     />
     {#if fechaFormateada}

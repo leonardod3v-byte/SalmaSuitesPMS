@@ -14,6 +14,7 @@ export interface HuespedBasico {
     alergias: string;
     ocupacion_nombre?: string;
     ocupacion_color?: string;
+    categoria?: string;
 }
 
 export interface Acompanante {
@@ -27,6 +28,7 @@ export interface Reservacion {
     id: number;
     id_huesped_titular: number;
     id_habitacion: number;
+    id_empresa?: number | null;
     fecha_entrada: string;
     fecha_salida: string;
     numero_noches: number;
@@ -44,12 +46,17 @@ export interface Reservacion {
     saldo_pendiente: string;
     fecha_checkin_real: string | null;
     fecha_checkout_real: string | null;
-    huesped_nombre?: string;
-    huesped_documento?: string;
+    // El serializer siempre los incluye (habitacion_numero viene de la FK
+    // y el nombre/documento del titular se calculan en el backend).
+    huesped_nombre: string;
+    huesped_documento: string;
     huesped_titular_detalle?: HuespedBasico;
-    habitacion_numero?: string;
+    habitacion_numero: string;
+    habitacion_tipo?: string;
     ocupacion_nombre?: string;
     ocupacion_color?: string;
+    empresa_nombre?: string | null;
+    empresa_rif?: string | null;
     acompanantes?: Acompanante[];
 }
 
@@ -63,7 +70,7 @@ export interface ReservaListItem {
     huesped_documento: string;
     ocupacion_nombre?: string;
     ocupacion_color?: string;
-    empresa_nombre?: string;
+    empresa_nombre?: string | null;
 }
 
 export interface Consumo {
