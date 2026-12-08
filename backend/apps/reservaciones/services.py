@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils import timezone
 
+from apps.bitacora.caja import adquirir_lock_caja, normalizar_fecha, validar_caja_abierta
 from apps.bitacora.services import registrar_actividad
 from apps.habitaciones.models import Habitacion
 from apps.habitaciones.services import cambiar_estado as cambiar_estado_habitacion
@@ -15,6 +16,39 @@ def to_decimal(value) -> Decimal:
     if isinstance(value, Decimal):
         return value
     return Decimal(str(value))
+
+
+def registrar_pago(
+    reservacion,
+    monto,
+    metodo_pago,
+    numero_referencia='',
+    usuario=None,
+    fecha=None,
+):
+    """Crea un pago validando que la jornada no esté cerrada (NH-2).
+
+    ``reservacion`` puede ser una instancia o un id. El advisory lock por
+    fecha se toma dentro de la transacción para serializar este pago con un
+    cierre de caja concurrente.
+    """
+    monto = to_decimal(monto)
+    if monto <= Decimal('0.00'):
+        raise ValidationError('El monto debe ser mayor a 0.')
+
+    fecha = normalizar_fecha(fecha)
+    reservacion_id = getattr(reservacion, 'pk', reservacion)
+
+    with transaction.atomic():
+        adquirir_lock_caja(fecha)
+        validar_caja_abierta(fecha)
+        return Pago.objects.create(
+            id_reservacion_id=reservacion_id,
+            monto=monto,
+            metodo_pago=metodo_pago,
+            numero_referencia=numero_referencia,
+            id_usuario=usuario,
+        )
 
 
 def _calcular_totales(reservacion, calcular_consumos=False):
@@ -83,6 +117,8 @@ def crear_reservacion(
     monto_abonado=Decimal('0.00'),
     usuario=None,
 ):
+    monto_abonado = to_decimal(monto_abonado or 0)
+
     try:
         titular = Huesped.objects.get(pk=id_huesped_titular)
     except Huesped.DoesNotExist:
@@ -183,12 +219,12 @@ def crear_reservacion(
 
     # Manejar pago inicial
     if modalidad_pago == 'Contado':
-        Pago.objects.create(
-            id_reservacion=reserva,
-            monto=reserva.total_habitacion,
-            metodo_pago=metodo_pago_inicial,
-            numero_referencia=numero_referencia_inicial,
-            id_usuario=usuario,
+        registrar_pago(
+            reserva,
+            reserva.total_habitacion,
+            metodo_pago_inicial,
+            numero_referencia_inicial,
+            usuario,
         )
         reserva.monto_pagado = reserva.total_habitacion
         reserva.saldo_pendiente = Decimal('0.00')
@@ -196,12 +232,12 @@ def crear_reservacion(
         reserva.numero_referencia_inicial = numero_referencia_inicial
     elif modalidad_pago == 'Abono':
         if monto_abonado > 0:
-            Pago.objects.create(
-                id_reservacion=reserva,
-                monto=monto_abonado,
-                metodo_pago=metodo_pago_inicial,
-                numero_referencia=numero_referencia_inicial,
-                id_usuario=usuario,
+            registrar_pago(
+                reserva,
+                monto_abonado,
+                metodo_pago_inicial,
+                numero_referencia_inicial,
+                usuario,
             )
             reserva.monto_pagado = monto_abonado
         else:
@@ -323,12 +359,12 @@ def registrar_pago_extra(reserva_id, monto, metodo_pago, numero_referencia='', u
         if reserva.estado not in ['Confirmada', 'EnCurso'] and not es_credito_finalizado:
             raise ValidationError('No se pueden registrar pagos en este estado.')
 
-        pago = Pago.objects.create(
-            id_reservacion=reserva,
-            monto=monto,
-            metodo_pago=metodo_pago,
-            numero_referencia=numero_referencia,
-            id_usuario=usuario,
+        pago = registrar_pago(
+            reserva,
+            monto,
+            metodo_pago,
+            numero_referencia,
+            usuario,
         )
         reserva.monto_pagado = (reserva.monto_pagado or Decimal('0.00')) + monto
         reserva.saldo_pendiente = reserva.monto_total_final - reserva.monto_pagado

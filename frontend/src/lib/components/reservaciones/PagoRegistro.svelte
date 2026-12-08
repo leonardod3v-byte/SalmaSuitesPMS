@@ -5,6 +5,7 @@
     import Select from '$components/ui/Select.svelte';
     import Button from '$components/ui/Button.svelte';
     import { registrarPago, fetchSaldo } from '$lib/services/reservaciones';
+    import { fetchDiario } from '$lib/services/reportes';
     import type { ResumenCheckout } from '$lib/types/reservacion';
 
     let {
@@ -18,6 +19,7 @@
     let loading = $state(false);
     let resumen = $state<ResumenCheckout | null>(null);
     let errorResumen = $state('');
+    let cajaCerrada = $state(false);
 
     let monto = $state(0);
     let metodoPago = $state<'Efectivo' | 'Tarjeta' | 'PagoMovil'>('Efectivo');
@@ -32,21 +34,40 @@
     ];
 
     onMount(async () => {
-        try {
-            const r = await fetchSaldo(reservaId);
-            resumen = r;
-            saldoPendiente = parseFloat(r.saldo_pendiente) || 0;
+        const hoy = fechaLocalISO();
+        const [resultadoSaldo, resultadoDiario] = await Promise.allSettled([
+            fetchSaldo(reservaId),
+            fetchDiario(hoy),
+        ]);
+
+        if (resultadoSaldo.status === 'fulfilled') {
+            resumen = resultadoSaldo.value;
+            saldoPendiente = parseFloat(resultadoSaldo.value.saldo_pendiente) || 0;
             monto = saldoPendiente;
-        } catch (e: any) {
-            errorResumen = e.message || 'Error al cargar el saldo.';
+        } else {
+            errorResumen = (resultadoSaldo.reason as any)?.message || 'Error al cargar el saldo.';
+        }
+
+        if (resultadoDiario.status === 'fulfilled') {
+            cajaCerrada = resultadoDiario.value.cerrado;
         }
     });
+
+    function fechaLocalISO(): string {
+        const hoy = new Date();
+        const offset = hoy.getTimezoneOffset();
+        return new Date(hoy.getTime() - offset * 60000).toISOString().split('T')[0];
+    }
 
     function formatNumber(val: number): string {
         return isNaN(val) ? '0.00' : val.toFixed(2);
     }
 
     async function guardar() {
+        if (cajaCerrada) {
+            toast.error('La caja de hoy ya está cerrada. No se pueden registrar más pagos.');
+            return;
+        }
         if (monto <= 0) {
             toast.error('El monto debe ser mayor a 0.');
             return;
@@ -78,6 +99,13 @@
 </script>
 
 <div class="space-y-5">
+    {#if cajaCerrada}
+        <div class="flex items-center gap-2 p-3 rounded-xl bg-hotel-error/10 border border-hotel-error/20 text-hotel-error-light text-sm font-bold">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+            La caja de hoy ya está cerrada. No se pueden registrar más pagos.
+        </div>
+    {/if}
+
     {#if errorResumen}
         <div class="flex items-center gap-2 p-3 rounded-xl bg-hotel-error/10 border border-hotel-error/20 text-hotel-error-light text-sm">
             {errorResumen}
@@ -153,7 +181,7 @@
     {/if}
 
     <div class="flex gap-3 pt-4 border-t border-hotel-border/50">
-        <Button variant="gold" onclick={guardar} loading={loading} fullWidth>
+        <Button variant="gold" onclick={guardar} loading={loading} disabled={cajaCerrada} fullWidth>
             Pagar
         </Button>
         <Button variant="ghost" onclick={onclose}>Cancelar</Button>

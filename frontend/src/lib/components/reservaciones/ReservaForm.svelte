@@ -9,6 +9,7 @@
     import Icon from '$components/ui/Icons.svelte';
     import NuevoHuespedRapido from './NuevoHuespedRapido.svelte';
     import { createReservacion } from '$lib/services/reservaciones';
+    import { fetchDiario } from '$lib/services/reportes';
     import { fetchHuespedes, checkDisponibilidad } from '$lib/services/huespedes';
     import { fetchEmpresas } from '$lib/services/empresas';
     import { fetchDisponibles } from '$lib/services/habitaciones';
@@ -75,7 +76,10 @@
     let montoAbonado = $state<number>(0);
     let requiereFactura = $state(false);
 
+    let cajaCerrada = $state(false);
+
     let noches = $derived(Math.max(0, (new Date(fechaSalida).getTime() - new Date(fechaEntrada).getTime()) / 86400000));
+    let bloqueadoPorCaja = $derived(cajaCerrada && modalidadPago !== 'Crédito');
     let precioBase = $derived(
         (esEmpresa && habitacionSeleccionada?.precio_empresa)
             ? parseFloat(habitacionSeleccionada.precio_empresa)
@@ -132,10 +136,20 @@
         } catch { }
     }
 
+    function fechaLocalISO(): string {
+        const hoy = new Date();
+        const offset = hoy.getTimezoneOffset();
+        return new Date(hoy.getTime() - offset * 60000).toISOString().split('T')[0];
+    }
+
     onMount(async () => {
         cargarHabitaciones();
         try { empresas = await fetchEmpresas(); } catch { }
         try { ocupaciones = await fetchOcupaciones(); } catch { }
+        try {
+            const diario = await fetchDiario(fechaLocalISO());
+            cajaCerrada = diario.cerrado;
+        } catch { }
     });
 
     function seleccionarEmpresa(e: Event) {
@@ -170,6 +184,10 @@
     }
 
     async function confirmarReserva() {
+        if (bloqueadoPorCaja) {
+            error = 'La caja de hoy ya está cerrada. No se puede registrar el pago inicial; use Crédito o regístrelo en otra jornada.';
+            return;
+        }
         loading = true;
         error = '';
         try {
@@ -392,6 +410,13 @@
             <p class="text-[10px] font-black uppercase tracking-wider text-hotel-gold">Paso 5 — Pago</p>
             <Select label="Modalidad" options={[{value:'Contado',label:'Contado'},{value:'Abono',label:'Abono'},{value:'Crédito',label:'Crédito'}]} bind:value={modalidadPago} />
 
+            {#if bloqueadoPorCaja}
+                <div class="flex items-center gap-2 p-3 rounded-xl bg-hotel-error/10 border border-hotel-error/20 text-hotel-error-light text-sm font-bold">
+                    <Icon name="alert" class="w-4 h-4 shrink-0" />
+                    La caja de hoy ya está cerrada. No se puede registrar el pago inicial; use Crédito o regístrelo en otra jornada.
+                </div>
+            {/if}
+
             {#if modalidadPago !== 'Crédito'}
                 <Select label="Método de pago" options={[{value:'Efectivo',label:'Efectivo'},{value:'Tarjeta',label:'Tarjeta'},{value:'PagoMovil',label:'Pago Móvil'}]} bind:value={metodoPago} />
                 {#if metodoPago !== 'Efectivo'}
@@ -413,7 +438,7 @@
         {#if paso > 1}
             <Button type="button" variant="ghost" onclick={() => paso--}>Anterior</Button>
         {/if}
-        <Button type="submit" variant="gold" loading={loading} fullWidth>
+        <Button type="submit" variant="gold" loading={loading} disabled={paso === 5 && bloqueadoPorCaja} fullWidth>
             {paso < 5 ? 'Siguiente' : 'Confirmar Reservación'}
         </Button>
         <Button type="button" variant="ghost" onclick={onclose}>Cancelar</Button>

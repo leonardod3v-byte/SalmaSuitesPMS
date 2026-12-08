@@ -1,8 +1,12 @@
+from datetime import date
+
+from django.core.exceptions import ValidationError
+from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
-from django.core.exceptions import ValidationError
+
 from .serializers import ActividadLogSerializer, CierreCajaSerializer
 from . import services
 
@@ -25,14 +29,20 @@ def cierres_caja(request):
         # Solo admin puede cerrar caja (se valida en el permiso o en la vista)
         if request.user.role != 'admin':
             return Response({'error': 'Solo el administrador puede cerrar caja.'}, status=status.HTTP_403_FORBIDDEN)
-        fecha = request.data.get('fecha')
-        if not fecha:
+        fecha_str = request.data.get('fecha')
+        if not fecha_str:
             return Response({'error': 'Fecha requerida (YYYY-MM-DD).'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            fecha = date.fromisoformat(str(fecha_str))
+        except ValueError:
+            return Response({'error': 'Formato de fecha inválido. Use YYYY-MM-DD.'}, status=status.HTTP_400_BAD_REQUEST)
+        if fecha > timezone.localdate():
+            return Response({'error': 'No se puede cerrar la caja de una fecha futura.'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             cierre = services.realizar_cierre_caja(fecha, request.user)
             return Response(CierreCajaSerializer(cierre).data, status=status.HTTP_201_CREATED)
         except ValidationError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': e.messages[0] if e.messages else str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])

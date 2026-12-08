@@ -1,4 +1,4 @@
-import { type Handle, redirect } from '@sveltejs/kit';
+import { type Handle } from '@sveltejs/kit';
 import { dev } from '$app/environment';
 
 const PUBLIC_ROUTES = ['/login', '/recuperar'];

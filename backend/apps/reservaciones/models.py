@@ -143,3 +143,13 @@ class Pago(models.Model):
         db_table = 'pagos'
         verbose_name = 'Pago'
         verbose_name_plural = 'Pagos'
+
+    def save(self, *args, **kwargs):
+        # Defensa en la capa de modelo: aunque un pago se cree o modifique
+        # fuera de los servicios, no puede tocar una jornada ya cerrada.
+        from django.utils import timezone
+
+        from apps.bitacora.caja import validar_caja_abierta
+
+        validar_caja_abierta(self.fecha_hora or timezone.localdate())
+        super().save(*args, **kwargs)
