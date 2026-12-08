@@ -11,7 +11,8 @@
         piso: number;
         categoria_tipo: string;
         precio_por_noche: string;
-        estado: string;
+        precio_empresa?: string | null;
+        estado: 'Disponible' | 'Ocupada' | 'Limpieza' | 'Mantenimiento' | 'Obra';
         capacidad_maxima: number;
     }
 
@@ -87,11 +88,15 @@
         habSeleccionada = null;
     }
 
-    async function cambiarEstado(habId: number, nuevoEstado: string) {
+    async function cambiarEstado(
+        habId: number,
+        nuevoEstado: Habitacion['estado'],
+        esEmergencia = false,
+    ) {
         if (cambiando) return;
         cambiando = true;
         try {
-            await cambiarEstadoHabitacion(habId, nuevoEstado);
+            await cambiarEstadoHabitacion(habId, nuevoEstado, undefined, esEmergencia);
             toast.success(`Habitación actualizada a ${nuevoEstado}.`);
             cerrarPopup();
             await onrefresh?.();

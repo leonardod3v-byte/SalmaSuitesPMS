@@ -5,10 +5,17 @@ from rest_framework import status
 from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError
-from datetime import datetime
 
 from .models import Reservacion, Consumo, Pago, ReservacionHuespedes
-from .serializers import ReservacionSerializer, ConsumoSerializer, PagoSerializer
+from .serializers import (
+    CheckInSerializer,
+    ConsumoCreateSerializer,
+    ConsumoSerializer,
+    PagoCreateSerializer,
+    PagoSerializer,
+    ReservacionCreateSerializer,
+    ReservacionSerializer,
+)
 from . import services
 
 
@@ -51,36 +58,19 @@ def lista_reservaciones(request):
         return Response(serializer.data)
 
     elif request.method == 'POST':
-        data = request.data.copy()
-        try:
-            data['fecha_entrada'] = datetime.strptime(data['fecha_entrada'], '%Y-%m-%d').date()
-            data['fecha_salida'] = datetime.strptime(data['fecha_salida'], '%Y-%m-%d').date()
-        except ValueError:
-            return Response({'error': 'Formato de fecha inválido. Use YYYY-MM-DD.'}, status=status.HTTP_400_BAD_REQUEST)
-
-        acompanantes = data.pop('acompanantes', [])
-        monto_abonado = data.pop('monto_abonado', '0.00')
+        serializer = ReservacionCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             reserva = services.crear_reservacion(
-                id_huesped_titular=data['id_huesped_titular'],
-                id_habitacion=data['id_habitacion'],
-                id_empresa=data.get('id_empresa'),
-                fecha_entrada=data['fecha_entrada'],
-                fecha_salida=data['fecha_salida'],
-                modalidad_pago=data.get('modalidad_pago', 'Contado'),
-                requiere_factura=data.get('requiere_factura', False),
-                acompanantes=acompanantes,
-                metodo_pago_inicial=data.get('metodo_pago_inicial'),
-                numero_referencia_inicial=data.get('numero_referencia_inicial', ''),
-                monto_abonado=monto_abonado,
-                usuario=request.user
+                **serializer.validated_data,
+                usuario=request.user,
             )
             return Response(ReservacionSerializer(reserva).data, status=status.HTTP_201_CREATED)
         except ValidationError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except KeyError as e:
-            return Response({'error': f'Falta campo requerido: {e}'}, status=status.HTTP_400_BAD_REQUEST)
+            detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)
 
 
 @api_view(['GET', 'PUT', 'PATCH'])
@@ -93,10 +83,15 @@ def detalle_reservacion(request, pk):
     elif request.method in ('PUT', 'PATCH'):
         allowed_fields = ['requiere_factura', 'acta', 'motivo_cancelacion']
         data = request.data
+        actualizados = []
         for field in allowed_fields:
             if field in data:
                 setattr(reserva, field, data[field])
-        reserva.save()
+                actualizados.append(field)
+        if actualizados:
+            # No usar save() completo: el snapshot de precio no se toca y no
+            # se disparan recálculos accidentales.
+            reserva.save(update_fields=actualizados)
         return Response(ReservacionSerializer(reserva).data)
     return Response(status=status.HTTP_405_METHOD_NOT_ALLOWED)
 
@@ -104,23 +99,20 @@ def detalle_reservacion(request, pk):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def checkin_reservacion(request, pk):
+    serializer = CheckInSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
     try:
-        acompanantes_extra = request.data.get('acompanantes_extra', [])
-        if acompanantes_extra:
-            reserva = get_object_or_404(Reservacion, pk=pk)
-            from .models import ReservacionHuespedes
-            from apps.huespedes.models import Huesped
-            for acomp_id in acompanantes_extra:
-                h = get_object_or_404(Huesped, pk=acomp_id)
-                ReservacionHuespedes.objects.get_or_create(
-                    id_reservacion=reserva,
-                    id_huesped=h,
-                    defaults={'rol': 'Acompañante'}
-                )
-        reserva = services.realizar_checkin(pk, request.user)
+        reserva = services.realizar_checkin(
+            pk,
+            request.user,
+            acompanantes_extra=serializer.validated_data.get('acompanantes_extra', []),
+        )
         return Response(ReservacionSerializer(reserva).data)
     except ValidationError as e:
-        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)
 
 
 @api_view(['POST'])
@@ -176,27 +168,30 @@ def consumos_reservacion(request, pk):
         serializer = ConsumoSerializer(consumos, many=True)
         return Response(serializer.data)
     elif request.method == 'POST':
-        data = request.data
+        serializer = ConsumoCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        datos = serializer.validated_data
         try:
             producto = None
-            if data.get('producto_id'):
+            if datos.get('producto_id'):
                 from apps.inventario.models import Producto
-                producto = get_object_or_404(Producto, pk=data['producto_id'])
+                producto = get_object_or_404(Producto, pk=datos['producto_id'])
 
             consumo = services.agregar_consumo(
                 reserva_id=pk,
-                tipo=data['tipo_consumo'],
-                descripcion=data.get('descripcion', ''),
-                cantidad=data['cantidad'],
-                precio_unitario=data['precio_unitario'],
+                tipo=datos['tipo_consumo'],
+                descripcion=datos.get('descripcion', ''),
+                cantidad=datos['cantidad'],
+                precio_unitario=datos['precio_unitario'],
                 producto=producto,
                 usuario=request.user
             )
             return Response(ConsumoSerializer(consumo).data, status=status.HTTP_201_CREATED)
         except ValidationError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except KeyError as e:
-            return Response({'error': f'Falta campo requerido: {e}'}, status=status.HTTP_400_BAD_REQUEST)
+            detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)
 
 
 @api_view(['GET', 'POST'])
@@ -208,20 +203,23 @@ def pagos_reservacion(request, pk):
         serializer = PagoSerializer(pagos, many=True)
         return Response(serializer.data)
     elif request.method == 'POST':
-        data = request.data
+        serializer = PagoCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        datos = serializer.validated_data
         try:
             pago = services.registrar_pago_extra(
                 reserva_id=pk,
-                monto=data['monto'],
-                metodo_pago=data['metodo_pago'],
-                numero_referencia=data.get('numero_referencia', ''),
+                monto=datos['monto'],
+                metodo_pago=datos['metodo_pago'],
+                numero_referencia=datos.get('numero_referencia', ''),
                 usuario=request.user
             )
             return Response(PagoSerializer(pago).data, status=status.HTTP_201_CREATED)
         except ValidationError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except KeyError as e:
-            return Response({'error': f'Falta campo requerido: {e}'}, status=status.HTTP_400_BAD_REQUEST)
+            detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)
 
 
 @api_view(['GET'])

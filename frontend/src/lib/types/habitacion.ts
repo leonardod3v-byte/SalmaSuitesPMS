@@ -6,7 +6,8 @@ export interface Habitacion {
     capacidad_maxima: number;
     categoria_tipo: string;
     precio_por_noche: string;
-    estado: 'Limpia' | 'Ocupada' | 'Sucia' | 'Mantenimiento' | 'Obra';
+    precio_empresa?: string | null;
+    estado: 'Disponible' | 'Ocupada' | 'Limpieza' | 'Mantenimiento' | 'Obra';
     notas: string;
     imagen: string | null;
     imagen_url: string | null;

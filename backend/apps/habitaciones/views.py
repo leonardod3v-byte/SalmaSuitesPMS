@@ -17,7 +17,11 @@ from apps.cache_utils import (
 
 from . import services
 from .models import Habitacion
-from .serializers import CambioEstadoSerializer, HabitacionSerializer
+from .serializers import (
+    CambioEstadoSerializer,
+    HabitacionCreateSerializer,
+    HabitacionSerializer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +46,7 @@ def lista_habitaciones(request):
             sorted(request.data.keys()),
             sorted(request.FILES.keys()),
         )
-        serializer = HabitacionSerializer(data=request.data)
+        serializer = HabitacionCreateSerializer(data=request.data)
         if serializer.is_valid():
             habitacion = serializer.save()
             return Response(HabitacionSerializer(habitacion).data, status=status.HTTP_201_CREATED)

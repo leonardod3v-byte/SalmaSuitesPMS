@@ -76,13 +76,24 @@ def registrar_ajuste(producto_id, cantidad, motivo, usuario):
 @transaction.atomic
 def registrar_salida_consumo(producto_id, cantidad, reserva_id, usuario=None):
     """
-    Llamado desde el servicio de consumos cuando se selecciona un producto del inventario.
+    Descuenta stock por un consumo de reserva.
+
+    Se llama desde ``reservaciones.services.agregar_consumo`` dentro de su
+    transacción. Bloquea el producto para que dos consumos concurrentes no
+    vendan la misma última unidad. Si el producto no maneja stock no genera
+    movimiento (los servicios, por ejemplo, son ilimitados).
     """
     producto = Producto.objects.select_for_update().get(pk=producto_id)
+    if not producto.maneja_stock:
+        return None
+
+    if cantidad is None or cantidad <= 0:
+        raise ValidationError('La cantidad debe ser mayor a 0.')
     if producto.stock_actual < cantidad:
         raise ValidationError(f'Stock insuficiente para {producto.nombre}. Disponible: {producto.stock_actual}')
+
     producto.stock_actual -= cantidad
-    producto.save()
+    producto.save(update_fields=['stock_actual'])
     movimiento = InventarioMovimiento.objects.create(
         producto=producto,
         tipo='salida',

@@ -1,6 +1,10 @@
+from decimal import Decimal
+
 from rest_framework import serializers
-from .models import Reservacion, ReservacionHuespedes, Consumo, Pago
+
 from apps.huespedes.models import Huesped
+
+from .models import Consumo, Pago, Reservacion, ReservacionHuespedes
 
 
 class HuespedBasicoSerializer(serializers.ModelSerializer):
@@ -92,6 +96,111 @@ class ReservacionSerializer(serializers.ModelSerializer):
                 rol='Acompañante'
             ).select_related('id_huesped__ocupacion')
         return ReservacionHuespedesSerializer(acompanantes, many=True).data
+
+
+class NullableIntegerField(serializers.IntegerField):
+    """Entero que acepta ``''``/``null`` como ``None`` (formularios vacíos)."""
+
+    def to_internal_value(self, data):
+        if data in ('', None):
+            return None
+        return super().to_internal_value(data)
+
+
+class ReservacionCreateSerializer(serializers.Serializer):
+    """Contrato de entrada de ``POST /api/reservaciones/``.
+
+    Valida tipos antes de tocar la base de datos: un ``monto_abonado``
+    omitido usa ``Decimal('0.00')`` (P1-1) y el método de pago es obligatorio
+    para Contado/Abono (P1-2).
+    """
+
+    id_huesped_titular = serializers.IntegerField(min_value=1)
+    id_habitacion = serializers.IntegerField(min_value=1)
+    id_empresa = NullableIntegerField(
+        required=False, allow_null=True, default=None, min_value=1
+    )
+    fecha_entrada = serializers.DateField()
+    fecha_salida = serializers.DateField()
+    modalidad_pago = serializers.ChoiceField(
+        choices=Reservacion.MODALIDAD_PAGO, default='Contado'
+    )
+    requiere_factura = serializers.BooleanField(required=False, default=False)
+    acompanantes = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+    )
+    metodo_pago_inicial = serializers.ChoiceField(
+        choices=Reservacion.METODO_PAGO, required=False, allow_null=True
+    )
+    numero_referencia_inicial = serializers.CharField(
+        required=False, allow_blank=True, default=''
+    )
+    monto_abonado = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        required=False,
+        default=Decimal('0.00'),
+        min_value=Decimal('0.00'),
+    )
+
+    def validate(self, attrs):
+        if attrs['fecha_entrada'] >= attrs['fecha_salida']:
+            raise serializers.ValidationError({
+                'fecha_salida': 'La fecha de salida debe ser posterior a la de entrada.'
+            })
+
+        modalidad = attrs['modalidad_pago']
+        if modalidad in ('Contado', 'Abono') and not attrs.get('metodo_pago_inicial'):
+            raise serializers.ValidationError({
+                'metodo_pago_inicial': 'El método de pago es obligatorio para Contado y Abono.'
+            })
+
+        if modalidad != 'Abono':
+            attrs['monto_abonado'] = Decimal('0.00')
+
+        acompanantes = attrs.get('acompanantes') or []
+        if len(set(acompanantes)) != len(acompanantes):
+            raise serializers.ValidationError({
+                'acompanantes': 'No se puede repetir un acompañante.'
+            })
+        if attrs['id_huesped_titular'] in acompanantes:
+            raise serializers.ValidationError({
+                'acompanantes': 'El titular no puede registrarse como acompañante.'
+            })
+
+        return attrs
+
+
+class CheckInSerializer(serializers.Serializer):
+    acompanantes_extra = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+    )
+
+
+class ConsumoCreateSerializer(serializers.Serializer):
+    tipo_consumo = serializers.ChoiceField(choices=Consumo.TIPO_CONSUMO)
+    descripcion = serializers.CharField(required=False, allow_blank=True, default='')
+    cantidad = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal('0.01')
+    )
+    precio_unitario = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal('0.00')
+    )
+    producto_id = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1
+    )
+
+
+class PagoCreateSerializer(serializers.Serializer):
+    monto = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal('0.01')
+    )
+    metodo_pago = serializers.ChoiceField(choices=Pago.METODO_PAGO)
+    numero_referencia = serializers.CharField(required=False, allow_blank=True, default='')
 
 
 class ConsumoSerializer(serializers.ModelSerializer):

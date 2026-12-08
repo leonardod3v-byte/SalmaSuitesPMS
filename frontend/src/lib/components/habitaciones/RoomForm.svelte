@@ -101,7 +101,11 @@
         formData.append('categoria_tipo', categoria_tipo);
         formData.append('precio_por_noche', String(precio_por_noche));
         formData.append('precio_empresa', precio_empresa !== '' ? String(precio_empresa) : '');
-        formData.append('estado', estado);
+        // El estado solo se fija al crear. En edición se cambia por el
+        // endpoint de transiciones (PATCH /habitaciones/{id}/ lo ignora).
+        if (!id) {
+            formData.append('estado', estado);
+        }
         formData.append('notas', notas);
 
         if (imagenFile) {
@@ -170,7 +174,16 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <InputHotel label="Número" bind:value={numero} required placeholder="Ej: 201" />
             <InputHotel label="Piso" type="number" bind:value={piso} required min="1" max="20" />
-            <Select label="Estado" options={estadosHabitacion} bind:value={estado} required />
+            {#if id}
+                <div class="space-y-1">
+                    <p class="block text-sm font-medium tracking-wide text-hotel-text-secondary">Estado</p>
+                    <div class="rounded-lg px-4 py-3.5 text-sm bg-hotel-bg/50 text-hotel-text-secondary border border-hotel-border">
+                        {estado} · se cambia desde el mapa de habitaciones
+                    </div>
+                </div>
+            {:else}
+                <Select label="Estado" options={estadosHabitacion} bind:value={estado} required />
+            {/if}
         </div>
     </div>
 

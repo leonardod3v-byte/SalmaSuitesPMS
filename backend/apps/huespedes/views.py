@@ -42,11 +42,19 @@ def lista_huespedes(request):
 
         solo_alojados = request.query_params.get('solo_alojados')
         if solo_alojados == '1':
-            from apps.reservaciones.models import Reservacion
-            ids_alojados = Reservacion.objects.filter(
+            from apps.reservaciones.models import Reservacion, ReservacionHuespedes
+
+            ids_titulares = Reservacion.objects.filter(
                 estado='EnCurso'
             ).values_list('id_huesped_titular_id', flat=True)
-            qs = qs.filter(id__in=ids_alojados)
+            ids_acompanantes = ReservacionHuespedes.objects.filter(
+                id_reservacion__estado='EnCurso',
+                rol='Acompañante',
+            ).values_list('id_huesped_id', flat=True)
+            # P1-11: el listado de alojados incluye titulares y acompañantes.
+            qs = qs.filter(
+                Q(id__in=ids_titulares) | Q(id__in=ids_acompanantes)
+            ).distinct()
 
         serializer = HuespedSerializer(qs, many=True)
         return Response(serializer.data)

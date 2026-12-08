@@ -1,4 +1,5 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils import timezone
@@ -16,6 +17,22 @@ def to_decimal(value) -> Decimal:
     if isinstance(value, Decimal):
         return value
     return Decimal(str(value))
+
+
+def _to_decimal_validado(value, nombre_campo: str) -> Decimal:
+    """Convierte a Decimal y transforma entradas inválidas en 400, no en 500."""
+    try:
+        return to_decimal(value)
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError(f'{nombre_campo} debe ser un número válido.')
+
+
+def _bloquear_habitacion(habitacion_id) -> Habitacion:
+    """Relee la habitación bajo lock; base de la exclusión de solapamientos."""
+    try:
+        return Habitacion.objects.select_for_update().get(pk=habitacion_id)
+    except Habitacion.DoesNotExist:
+        raise ValidationError('Habitación no encontrada.')
 
 
 def registrar_pago(
@@ -75,6 +92,14 @@ def _calcular_totales(reservacion, calcular_consumos=False):
 
 
 def _validar_solapamiento(habitacion_id, fecha_entrada, fecha_salida, excluir_reserva=None):
+    """Valida solapamiento de fechas.
+
+    La habitación se bloquea con ``select_for_update`` en
+    ``crear_reservacion``: todas las altas de la misma habitación pasan por
+    ese lock, por lo que la consulta de solapamiento no necesita bloquear
+    además las reservas (evita un posible deadlock con check-in/check-out,
+    que bloquean reserva → habitación).
+    """
     qs = Reservacion.objects.filter(
         id_habitacion_id=habitacion_id,
         estado__in=['Confirmada', 'EnCurso'],
@@ -87,13 +112,20 @@ def _validar_solapamiento(habitacion_id, fecha_entrada, fecha_salida, excluir_re
 
 
 def _validar_limite_credito(huesped, nuevo_total):
-    if not huesped.limite_credito or huesped.limite_credito == 0:
+    """Valida el crédito del huésped incluyendo reservas activas y por cobrar.
+
+    Política: ``limite_credito is None`` significa "sin límite configurado";
+    ``0`` significa que no se autoriza crédito nuevo. Se suman las reservas a
+    crédito no canceladas (Confirmada, EnCurso y Finalizada con saldo).
+    """
+    if huesped.limite_credito is None:
         return
+
     pendiente = (
         Reservacion.objects.filter(
             id_huesped_titular=huesped,
             modalidad_pago='Crédito',
-            estado='Finalizada',
+            estado__in=['Confirmada', 'EnCurso', 'Finalizada'],
             saldo_pendiente__gt=0,
         ).aggregate(total=models.Sum('saldo_pendiente'))['total']
         or Decimal('0.00')
@@ -117,7 +149,18 @@ def crear_reservacion(
     monto_abonado=Decimal('0.00'),
     usuario=None,
 ):
-    monto_abonado = to_decimal(monto_abonado or 0)
+    monto_abonado = _to_decimal_validado(monto_abonado or 0, 'El monto abonado')
+    if monto_abonado < 0:
+        raise ValidationError('El monto abonado no puede ser negativo.')
+
+    if modalidad_pago in ('Contado', 'Abono') and not metodo_pago_inicial:
+        raise ValidationError('Debe indicar el método de pago inicial.')
+    if modalidad_pago == 'Crédito':
+        monto_abonado = Decimal('0.00')
+        metodo_pago_inicial = None
+    elif modalidad_pago == 'Contado':
+        # En contado el pago es por el total; el abono no aplica.
+        monto_abonado = Decimal('0.00')
 
     try:
         titular = Huesped.objects.get(pk=id_huesped_titular)
@@ -128,24 +171,33 @@ def crear_reservacion(
     if not validar_disponibilidad_huesped(titular.id):
         raise ValidationError('El huésped ya posee una estancia activa.')
 
-    if acompanantes:
-        for acomp_id in acompanantes:
-            if not validar_disponibilidad_huesped(acomp_id):
-                raise ValidationError(
-                    f'El acompañante con id {acomp_id} ya posee una estancia activa.'
-                )
-            if acomp_id == titular.id:
-                raise ValidationError('Un acompañante no puede ser el titular.')
+    # Normalizar y deduplicar acompañantes (la tabla intermedia tiene
+    # unique_together y un duplicado provocaría un 500).
+    acompanantes_normalizados = []
+    for acomp_id in acompanantes or []:
+        try:
+            acomp_id = int(acomp_id)
+        except (TypeError, ValueError):
+            raise ValidationError('Los acompañantes deben enviarse por id.')
+        if acomp_id == titular.id:
+            raise ValidationError('Un acompañante no puede ser el titular.')
+        if acomp_id not in acompanantes_normalizados:
+            acompanantes_normalizados.append(acomp_id)
 
-    total_personas = 1 + (len(acompanantes) if acompanantes else 0)
+    for acomp_id in acompanantes_normalizados:
+        if not validar_disponibilidad_huesped(acomp_id):
+            raise ValidationError(
+                f'El acompañante con id {acomp_id} ya posee una estancia activa.'
+            )
 
-    try:
-        # Bloqueo pesimista sobre la habitación para prevenir overbooking por condición de carrera
-        habitacion = Habitacion.objects.select_for_update().get(pk=id_habitacion)
-    except Habitacion.DoesNotExist:
-        raise ValidationError('Habitación no encontrada.')
-    if habitacion.estado != 'Disponible':
-        raise ValidationError('La habitación no está disponible.')
+    total_personas = 1 + len(acompanantes_normalizados)
+
+    # Bloqueo pesimista sobre la habitación: serializa las altas concurrentes
+    # de la misma habitación y evita el overbooking (P0-4).
+    habitacion = _bloquear_habitacion(id_habitacion)
+    # P1-7: la disponibilidad futura depende del solapamiento de fechas, no
+    # del estado operativo actual (una habitación ocupada hoy puede reservarse
+    # para la próxima semana).
     if habitacion.capacidad_maxima < total_personas:
         raise ValidationError('La habitación no tiene capacidad suficiente.')
 
@@ -167,7 +219,10 @@ def crear_reservacion(
     empresa_nombre_snapshot = ''
     empresa_rif_snapshot = ''
 
-    if id_empresa is not None and id_empresa != '':
+    # Normalizar '' -> None (P1-13); un formulario vacío no debe reventar.
+    if id_empresa in ('', None):
+        id_empresa = None
+    if id_empresa is not None:
         from apps.empresas.models import Empresa
 
         try:
@@ -207,25 +262,31 @@ def crear_reservacion(
         id_huesped=titular,
         rol='Titular',
     )
-    # Insertar acompañantes
-    if acompanantes:
-        for acomp_id in acompanantes:
-            acomp = Huesped.objects.get(pk=acomp_id)
-            ReservacionHuespedes.objects.create(
-                id_reservacion=reserva,
-                id_huesped=acomp,
-                rol='Acompañante',
-            )
+    # Insertar acompañantes (ya deduplicados)
+    for acomp_id in acompanantes_normalizados:
+        acomp = Huesped.objects.get(pk=acomp_id)
+        ReservacionHuespedes.objects.create(
+            id_reservacion=reserva,
+            id_huesped=acomp,
+            rol='Acompañante',
+        )
+
+    # P1-3: el abono nunca puede superar el total de la reserva.
+    if modalidad_pago == 'Abono' and monto_abonado > reserva.total_habitacion:
+        raise ValidationError(
+            'El monto abonado no puede superar el total de la reservación.'
+        )
 
     # Manejar pago inicial
     if modalidad_pago == 'Contado':
-        registrar_pago(
-            reserva,
-            reserva.total_habitacion,
-            metodo_pago_inicial,
-            numero_referencia_inicial,
-            usuario,
-        )
+        if reserva.total_habitacion > 0:
+            registrar_pago(
+                reserva,
+                reserva.total_habitacion,
+                metodo_pago_inicial,
+                numero_referencia_inicial,
+                usuario,
+            )
         reserva.monto_pagado = reserva.total_habitacion
         reserva.saldo_pendiente = Decimal('0.00')
         reserva.metodo_pago_inicial = metodo_pago_inicial
@@ -250,7 +311,10 @@ def crear_reservacion(
         reserva.monto_pagado = Decimal('0.00')
         reserva.saldo_pendiente = reserva.total_habitacion
 
-    reserva.save()
+    reserva.save(update_fields=[
+        'monto_pagado', 'saldo_pendiente',
+        'metodo_pago_inicial', 'numero_referencia_inicial',
+    ])
     registrar_actividad(
         'Creación Reserva',
         f'Reserva #{reserva.id} creada para {titular}',
@@ -261,18 +325,74 @@ def crear_reservacion(
 
 
 @transaction.atomic
-def realizar_checkin(reserva_id, usuario):
-    reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)
+def realizar_checkin(reserva_id, usuario, acompanantes_extra=None):
+    """Check-in atómico: acompañantes, capacidad, disponibilidad y estado.
+
+    Los acompañantes adicionales se insertan dentro de la misma transacción
+    que el cambio de estado (P0-7): si algo falla, no queda ningún registro
+    parcial.
+    """
+    try:
+        reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)
+    except Reservacion.DoesNotExist:
+        raise ValidationError('Reservación no encontrada.')
+
     if reserva.estado != 'Confirmada':
         raise ValidationError('La reserva no está confirmada.')
-    habitacion = reserva.id_habitacion
+
+    habitacion = _bloquear_habitacion(reserva.id_habitacion_id)
     if habitacion.estado != 'Disponible':
         raise ValidationError('La habitación ya no está disponible.')
 
-    cambiar_estado_habitacion(habitacion, 'Ocupada')
+    # Normalizar ids y descartar duplicados.
+    nuevos_ids = []
+    for acomp_id in acompanantes_extra or []:
+        try:
+            acomp_id = int(acomp_id)
+        except (TypeError, ValueError):
+            raise ValidationError('Los acompañantes deben enviarse por id.')
+        if acomp_id == reserva.id_huesped_titular_id:
+            raise ValidationError('El titular no puede registrarse como acompañante.')
+        if acomp_id not in nuevos_ids:
+            nuevos_ids.append(acomp_id)
+
+    ids_existentes = set(
+        reserva.huespedes_secundarios.filter(rol='Acompañante').values_list(
+            'id_huesped_id', flat=True
+        )
+    )
+
+    from apps.huespedes.services import validar_disponibilidad_huesped
+
+    for acomp_id in nuevos_ids:
+        try:
+            Huesped.objects.get(pk=acomp_id)
+        except Huesped.DoesNotExist:
+            raise ValidationError(f'El acompañante con id {acomp_id} no existe.')
+
+        # Si ya forma parte de esta reserva no hace falta revalidarlo.
+        if acomp_id not in ids_existentes and not validar_disponibilidad_huesped(acomp_id):
+            raise ValidationError(
+                f'El acompañante con id {acomp_id} ya posee una estancia activa.'
+            )
+
+    total_personas = 1 + len(ids_existentes.union(nuevos_ids))
+    if total_personas > habitacion.capacidad_maxima:
+        raise ValidationError('La habitación no tiene capacidad suficiente.')
+
+    for acomp_id in nuevos_ids:
+        if acomp_id in ids_existentes:
+            continue
+        ReservacionHuespedes.objects.create(
+            id_reservacion=reserva,
+            id_huesped_id=acomp_id,
+            rol='Acompañante',
+        )
+
+    cambiar_estado_habitacion(habitacion, 'Ocupada', usuario=usuario)
     reserva.estado = 'EnCurso'
     reserva.fecha_checkin_real = timezone.now()
-    reserva.save()
+    reserva.save(update_fields=['estado', 'fecha_checkin_real'])
     registrar_actividad(
         'Check‑in',
         f'Check‑in habitación {habitacion.numero} - {reserva.id_huesped_titular}',
@@ -284,21 +404,26 @@ def realizar_checkin(reserva_id, usuario):
 
 @transaction.atomic
 def realizar_checkout(reserva_id, usuario):
-    reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)
+    try:
+        reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)
+    except Reservacion.DoesNotExist:
+        raise ValidationError('Reservación no encontrada.')
+
     if reserva.estado != 'EnCurso':
         raise ValidationError('La reserva no está en curso.')
 
     if reserva.modalidad_pago in ['Contado', 'Abono'] and reserva.saldo_pendiente > 0:
         raise ValidationError('El saldo pendiente debe ser 0 para cerrar la reserva.')
 
-    habitacion = reserva.id_habitacion
-    if habitacion.estado != 'Limpieza':
-        habitacion.estado = 'Limpieza'
-        habitacion.save()
+    habitacion = _bloquear_habitacion(reserva.id_habitacion_id)
+    # P1-8: el paso a Limpieza pasa por la máquina de estados (lock + log),
+    # no por un save() directo que saltaba las transiciones.
+    if habitacion.estado == 'Ocupada':
+        cambiar_estado_habitacion(habitacion, 'Limpieza', usuario=usuario)
 
     reserva.estado = 'Finalizada'
     reserva.fecha_checkout_real = timezone.now()
-    reserva.save()
+    reserva.save(update_fields=['estado', 'fecha_checkout_real'])
     registrar_actividad(
         'Check‑out',
         f'Check‑out habitación {habitacion.numero} - {reserva.id_huesped_titular}',
@@ -312,9 +437,36 @@ def realizar_checkout(reserva_id, usuario):
 def agregar_consumo(
     reserva_id, tipo, descripcion, cantidad, precio_unitario, producto=None, usuario=None
 ):
-    reserva = Reservacion.objects.get(pk=reserva_id)
+    cantidad = _to_decimal_validado(cantidad, 'La cantidad')
+    precio_unitario = _to_decimal_validado(precio_unitario, 'El precio unitario')
+
+    if cantidad <= 0:
+        raise ValidationError('La cantidad debe ser mayor a 0.')
+    if precio_unitario < 0:
+        raise ValidationError('El precio unitario no puede ser negativo.')
+
+    try:
+        reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)
+    except Reservacion.DoesNotExist:
+        raise ValidationError('Reservación no encontrada.')
+
     if reserva.estado not in ['EnCurso', 'Confirmada']:
         raise ValidationError('Solo se pueden cargar consumos a reservas en curso.')
+
+    producto_obj = None
+    if producto is not None:
+        from apps.inventario.models import Producto
+        from apps.inventario.services import registrar_salida_consumo
+
+        producto_id = getattr(producto, 'pk', producto)
+        try:
+            producto_obj = Producto.objects.get(pk=producto_id)
+        except (Producto.DoesNotExist, TypeError, ValueError):
+            raise ValidationError('El producto seleccionado no existe.')
+
+        # P1-5: descuenta stock y registra el movimiento en la misma
+        # transacción; si no hay stock suficiente lanza ValidationError.
+        registrar_salida_consumo(producto_obj.pk, cantidad, reserva.id, usuario)
 
     consumo = Consumo.objects.create(
         id_reservacion=reserva,
@@ -322,10 +474,12 @@ def agregar_consumo(
         descripcion=descripcion,
         cantidad=cantidad,
         precio_unitario=precio_unitario,
-        producto=producto,
+        producto=producto_obj,
     )
     _calcular_totales(reserva, calcular_consumos=True)
-    reserva.save()
+    reserva.save(update_fields=[
+        'monto_total_consumos', 'monto_total_final', 'saldo_pendiente',
+    ])
     registrar_actividad(
         'Consumo',
         f'Consumo {tipo} por ${consumo.total} agregado a reserva #{reserva.id}',
@@ -336,7 +490,7 @@ def agregar_consumo(
 
 
 def registrar_pago_extra(reserva_id, monto, metodo_pago, numero_referencia='', usuario=None):
-    monto = to_decimal(monto)
+    monto = _to_decimal_validado(monto, 'El monto')
     if monto <= Decimal('0.00'):
         raise ValidationError('El monto debe ser mayor a 0.')
 
@@ -378,14 +532,34 @@ def registrar_pago_extra(reserva_id, monto, metodo_pago, numero_referencia='', u
         return pago
 
 
+@transaction.atomic
 def cancelar_reservacion(reserva_id, motivo, acta='', usuario=None):
-    reserva = Reservacion.objects.get(pk=reserva_id)
-    if reserva.estado not in ['Confirmada', 'EnCurso']:
+    try:
+        reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)
+    except Reservacion.DoesNotExist:
+        raise ValidationError('Reservación no encontrada.')
+
+    estado_anterior = reserva.estado
+    if estado_anterior not in ['Confirmada', 'EnCurso']:
         raise ValidationError('Solo se pueden cancelar reservas confirmadas o en curso.')
+
     reserva.estado = 'Cancelada'
     reserva.motivo_cancelacion = motivo
     reserva.acta = acta
-    reserva.save()
+    reserva.save(update_fields=['estado', 'motivo_cancelacion', 'acta'])
+
+    # P0-8: una reserva EnCurso bloquea la habitación como Ocupada. Al
+    # cancelarla hay que liberarla pasando por la máquina de estados.
+    if estado_anterior == 'EnCurso':
+        habitacion = _bloquear_habitacion(reserva.id_habitacion_id)
+        if habitacion.estado == 'Ocupada':
+            cambiar_estado_habitacion(
+                habitacion,
+                'Limpieza',
+                notas=f'Cancelación de reserva #{reserva.id}',
+                usuario=usuario,
+            )
+
     registrar_actividad(
         'Cancelación',
         f'Reserva #{reserva.id} cancelada: {motivo}',

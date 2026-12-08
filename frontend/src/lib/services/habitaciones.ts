@@ -24,10 +24,15 @@ export function updateHabitacion(id: number, data: Partial<HabitacionCreate>): P
     });
 }
 
-export function cambiarEstadoHabitacion(id: number, estado: string, notas?: string): Promise<Habitacion> {
+export function cambiarEstadoHabitacion(
+    id: number,
+    estado: Habitacion['estado'],
+    notas?: string,
+    esEmergencia = false,
+): Promise<Habitacion> {
     return apiFetch<Habitacion>(`/habitaciones/${id}/cambiar-estado/`, {
         method: 'POST',
-        body: JSON.stringify({ estado, notas }),
+        body: JSON.stringify({ estado, notas, es_emergencia: esEmergencia }),
     });
 }
 

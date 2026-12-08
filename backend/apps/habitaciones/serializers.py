@@ -10,14 +10,10 @@ class HabitacionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Habitacion
         fields = '__all__'
-        read_only_fields = ['id']
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # P0-11: el estado solo se cambia por el endpoint de transiciones,
-        # nunca por un PUT/PATCH directo sobre la habitación.
-        if isinstance(self.instance, Habitacion):
-            self.fields['estado'].read_only = True
+        # P0-11: el estado solo se modifica por el endpoint de transiciones.
+        # Dejarlo escribible en PUT/PATCH permitiría saltarse la máquina de
+        # estados (p. ej. Ocupada -> Disponible sin pasar por check-out).
+        read_only_fields = ['id', 'estado']
 
     def get_imagen_url(self, obj):
         if obj.imagen:
@@ -97,6 +93,17 @@ class HabitacionSerializer(serializers.ModelSerializer):
             })
 
         return data
+
+
+class HabitacionCreateSerializer(HabitacionSerializer):
+    """Alta de habitación: permite fijar el estado inicial.
+
+    Los cambios posteriores de estado pasan exclusivamente por
+    ``HabitacionSerializer`` (solo lectura) y el endpoint de transiciones.
+    """
+
+    class Meta(HabitacionSerializer.Meta):
+        read_only_fields = ['id']
 
 
 class CambioEstadoSerializer(serializers.Serializer):

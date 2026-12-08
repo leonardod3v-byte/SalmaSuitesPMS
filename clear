@@ -1,0 +1,976 @@
+[1mdiff --git a/backend/apps/habitaciones/serializers.py b/backend/apps/habitaciones/serializers.py[m
+[1mindex 2eae34a..044f683 100644[m
+[1m--- a/backend/apps/habitaciones/serializers.py[m
+[1m+++ b/backend/apps/habitaciones/serializers.py[m
+[36m@@ -10,14 +10,10 @@[m [mclass HabitacionSerializer(serializers.ModelSerializer):[m
+     class Meta:[m
+         model = Habitacion[m
+         fields = '__all__'[m
+[31m-        read_only_fields = ['id'][m
+[31m-[m
+[31m-    def __init__(self, *args, **kwargs):[m
+[31m-        super().__init__(*args, **kwargs)[m
+[31m-        # P0-11: el estado solo se cambia por el endpoint de transiciones,[m
+[31m-        # nunca por un PUT/PATCH directo sobre la habitación.[m
+[31m-        if isinstance(self.instance, Habitacion):[m
+[31m-            self.fields['estado'].read_only = True[m
+[32m+[m[32m        # P0-11: el estado solo se modifica por el endpoint de transiciones.[m
+[32m+[m[32m        # Dejarlo escribible en PUT/PATCH permitiría saltarse la máquina de[m
+[32m+[m[32m        # estados (p. ej. Ocupada -> Disponible sin pasar por check-out).[m
+[32m+[m[32m        read_only_fields = ['id', 'estado'][m
+ [m
+     def get_imagen_url(self, obj):[m
+         if obj.imagen:[m
+[36m@@ -99,6 +95,17 @@[m [mclass HabitacionSerializer(serializers.ModelSerializer):[m
+         return data[m
+ [m
+ [m
+[32m+[m[32mclass HabitacionCreateSerializer(HabitacionSerializer):[m
+[32m+[m[32m    """Alta de habitación: permite fijar el estado inicial.[m
+[32m+[m
+[32m+[m[32m    Los cambios posteriores de estado pasan exclusivamente por[m
+[32m+[m[32m    ``HabitacionSerializer`` (solo lectura) y el endpoint de transiciones.[m
+[32m+[m[32m    """[m
+[32m+[m
+[32m+[m[32m    class Meta(HabitacionSerializer.Meta):[m
+[32m+[m[32m        read_only_fields = ['id'][m
+[32m+[m
+[32m+[m
+ class CambioEstadoSerializer(serializers.Serializer):[m
+     estado = serializers.ChoiceField(choices=Habitacion.ESTADO)[m
+     notas = serializers.CharField(required=False, allow_blank=True)[m
+[1mdiff --git a/backend/apps/habitaciones/views.py b/backend/apps/habitaciones/views.py[m
+[1mindex 393b2f6..1436c51 100644[m
+[1m--- a/backend/apps/habitaciones/views.py[m
+[1m+++ b/backend/apps/habitaciones/views.py[m
+[36m@@ -17,7 +17,11 @@[m [mfrom apps.cache_utils import ([m
+ [m
+ from . import services[m
+ from .models import Habitacion[m
+[31m-from .serializers import CambioEstadoSerializer, HabitacionSerializer[m
+[32m+[m[32mfrom .serializers import ([m
+[32m+[m[32m    CambioEstadoSerializer,[m
+[32m+[m[32m    HabitacionCreateSerializer,[m
+[32m+[m[32m    HabitacionSerializer,[m
+[32m+[m[32m)[m
+ [m
+ logger = logging.getLogger(__name__)[m
+ [m
+[36m@@ -42,7 +46,7 @@[m [mdef lista_habitaciones(request):[m
+             sorted(request.data.keys()),[m
+             sorted(request.FILES.keys()),[m
+         )[m
+[31m-        serializer = HabitacionSerializer(data=request.data)[m
+[32m+[m[32m        serializer = HabitacionCreateSerializer(data=request.data)[m
+         if serializer.is_valid():[m
+             habitacion = serializer.save()[m
+             return Response(HabitacionSerializer(habitacion).data, status=status.HTTP_201_CREATED)[m
+[1mdiff --git a/backend/apps/huespedes/views.py b/backend/apps/huespedes/views.py[m
+[1mindex 3fcf454..a8246c5 100644[m
+[1m--- a/backend/apps/huespedes/views.py[m
+[1m+++ b/backend/apps/huespedes/views.py[m
+[36m@@ -42,11 +42,19 @@[m [mdef lista_huespedes(request):[m
+ [m
+         solo_alojados = request.query_params.get('solo_alojados')[m
+         if solo_alojados == '1':[m
+[31m-            from apps.reservaciones.models import Reservacion[m
+[31m-            ids_alojados = Reservacion.objects.filter([m
+[32m+[m[32m            from apps.reservaciones.models import Reservacion, ReservacionHuespedes[m
+[32m+[m
+[32m+[m[32m            ids_titulares = Reservacion.objects.filter([m
+                 estado='EnCurso'[m
+             ).values_list('id_huesped_titular_id', flat=True)[m
+[31m-            qs = qs.filter(id__in=ids_alojados)[m
+[32m+[m[32m            ids_acompanantes = ReservacionHuespedes.objects.filter([m
+[32m+[m[32m                id_reservacion__estado='EnCurso',[m
+[32m+[m[32m                rol='Acompañante',[m
+[32m+[m[32m            ).values_list('id_huesped_id', flat=True)[m
+[32m+[m[32m            # P1-11: el listado de alojados incluye titulares y acompañantes.[m
+[32m+[m[32m            qs = qs.filter([m
+[32m+[m[32m                Q(id__in=ids_titulares) | Q(id__in=ids_acompanantes)[m
+[32m+[m[32m            ).distinct()[m
+ [m
+         serializer = HuespedSerializer(qs, many=True)[m
+         return Response(serializer.data)[m
+[1mdiff --git a/backend/apps/inventario/services.py b/backend/apps/inventario/services.py[m
+[1mindex 7d52b64..e5c9cf9 100644[m
+[1m--- a/backend/apps/inventario/services.py[m
+[1m+++ b/backend/apps/inventario/services.py[m
+[36m@@ -76,13 +76,24 @@[m [mdef registrar_ajuste(producto_id, cantidad, motivo, usuario):[m
+ @transaction.atomic[m
+ def registrar_salida_consumo(producto_id, cantidad, reserva_id, usuario=None):[m
+     """[m
+[31m-    Llamado desde el servicio de consumos cuando se selecciona un producto del inventario.[m
+[32m+[m[32m    Descuenta stock por un consumo de reserva.[m
+[32m+[m
+[32m+[m[32m    Se llama desde ``reservaciones.services.agregar_consumo`` dentro de su[m
+[32m+[m[32m    transacción. Bloquea el producto para que dos consumos concurrentes no[m
+[32m+[m[32m    vendan la misma última unidad. Si el producto no maneja stock no genera[m
+[32m+[m[32m    movimiento (los servicios, por ejemplo, son ilimitados).[m
+     """[m
+     producto = Producto.objects.select_for_update().get(pk=producto_id)[m
+[32m+[m[32m    if not producto.maneja_stock:[m
+[32m+[m[32m        return None[m
+[32m+[m
+[32m+[m[32m    if cantidad is None or cantidad <= 0:[m
+[32m+[m[32m        raise ValidationError('La cantidad debe ser mayor a 0.')[m
+     if producto.stock_actual < cantidad:[m
+         raise ValidationError(f'Stock insuficiente para {producto.nombre}. Disponible: {producto.stock_actual}')[m
+[32m+[m
+     producto.stock_actual -= cantidad[m
+[31m-    producto.save()[m
+[32m+[m[32m    producto.save(update_fields=['stock_actual'])[m
+     movimiento = InventarioMovimiento.objects.create([m
+         producto=producto,[m
+         tipo='salida',[m
+[1mdiff --git a/backend/apps/reservaciones/serializers.py b/backend/apps/reservaciones/serializers.py[m
+[1mindex df5acb8..d110dba 100644[m
+[1m--- a/backend/apps/reservaciones/serializers.py[m
+[1m+++ b/backend/apps/reservaciones/serializers.py[m
+[36m@@ -1,7 +1,11 @@[m
+[32m+[m[32mfrom decimal import Decimal[m
+[32m+[m
+ from rest_framework import serializers[m
+[31m-from .models import Reservacion, ReservacionHuespedes, Consumo, Pago[m
+[32m+[m
+ from apps.huespedes.models import Huesped[m
+ [m
+[32m+[m[32mfrom .models import Consumo, Pago, Reservacion, ReservacionHuespedes[m
+[32m+[m
+ [m
+ class HuespedBasicoSerializer(serializers.ModelSerializer):[m
+     ocupacion_nombre = serializers.SerializerMethodField()[m
+[36m@@ -94,6 +98,111 @@[m [mclass ReservacionSerializer(serializers.ModelSerializer):[m
+         return ReservacionHuespedesSerializer(acompanantes, many=True).data[m
+ [m
+ [m
+[32m+[m[32mclass NullableIntegerField(serializers.IntegerField):[m
+[32m+[m[32m    """Entero que acepta ``''``/``null`` como ``None`` (formularios vacíos)."""[m
+[32m+[m
+[32m+[m[32m    def to_internal_value(self, data):[m
+[32m+[m[32m        if data in ('', None):[m
+[32m+[m[32m            return None[m
+[32m+[m[32m        return super().to_internal_value(data)[m
+[32m+[m
+[32m+[m
+[32m+[m[32mclass ReservacionCreateSerializer(serializers.Serializer):[m
+[32m+[m[32m    """Contrato de entrada de ``POST /api/reservaciones/``.[m
+[32m+[m
+[32m+[m[32m    Valida tipos antes de tocar la base de datos: un ``monto_abonado``[m
+[32m+[m[32m    omitido usa ``Decimal('0.00')`` (P1-1) y el método de pago es obligatorio[m
+[32m+[m[32m    para Contado/Abono (P1-2).[m
+[32m+[m[32m    """[m
+[32m+[m
+[32m+[m[32m    id_huesped_titular = serializers.IntegerField(min_value=1)[m
+[32m+[m[32m    id_habitacion = serializers.IntegerField(min_value=1)[m
+[32m+[m[32m    id_empresa = NullableIntegerField([m
+[32m+[m[32m        required=False, allow_null=True, default=None, min_value=1[m
+[32m+[m[32m    )[m
+[32m+[m[32m    fecha_entrada = serializers.DateField()[m
+[32m+[m[32m    fecha_salida = serializers.DateField()[m
+[32m+[m[32m    modalidad_pago = serializers.ChoiceField([m
+[32m+[m[32m        choices=Reservacion.MODALIDAD_PAGO, default='Contado'[m
+[32m+[m[32m    )[m
+[32m+[m[32m    requiere_factura = serializers.BooleanField(required=False, default=False)[m
+[32m+[m[32m    acompanantes = serializers.ListField([m
+[32m+[m[32m        child=serializers.IntegerField(min_value=1),[m
+[32m+[m[32m        required=False,[m
+[32m+[m[32m        default=list,[m
+[32m+[m[32m    )[m
+[32m+[m[32m    metodo_pago_inicial = serializers.ChoiceField([m
+[32m+[m[32m        choices=Reservacion.METODO_PAGO, required=False, allow_null=True[m
+[32m+[m[32m    )[m
+[32m+[m[32m    numero_referencia_inicial = serializers.CharField([m
+[32m+[m[32m        required=False, allow_blank=True, default=''[m
+[32m+[m[32m    )[m
+[32m+[m[32m    monto_abonado = serializers.DecimalField([m
+[32m+[m[32m        max_digits=10,[m
+[32m+[m[32m        decimal_places=2,[m
+[32m+[m[32m        required=False,[m
+[32m+[m[32m        default=Decimal('0.00'),[m
+[32m+[m[32m        min_value=Decimal('0.00'),[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    def validate(self, attrs):[m
+[32m+[m[32m        if attrs['fecha_entrada'] >= attrs['fecha_salida']:[m
+[32m+[m[32m            raise serializers.ValidationError({[m
+[32m+[m[32m                'fecha_salida': 'La fecha de salida debe ser posterior a la de entrada.'[m
+[32m+[m[32m            })[m
+[32m+[m
+[32m+[m[32m        modalidad = attrs['modalidad_pago'][m
+[32m+[m[32m        if modalidad in ('Contado', 'Abono') and not attrs.get('metodo_pago_inicial'):[m
+[32m+[m[32m            raise serializers.ValidationError({[m
+[32m+[m[32m                'metodo_pago_inicial': 'El método de pago es obligatorio para Contado y Abono.'[m
+[32m+[m[32m            })[m
+[32m+[m
+[32m+[m[32m        if modalidad != 'Abono':[m
+[32m+[m[32m            attrs['monto_abonado'] = Decimal('0.00')[m
+[32m+[m
+[32m+[m[32m        acompanantes = attrs.get('acompanantes') or [][m
+[32m+[m[32m        if len(set(acompanantes)) != len(acompanantes):[m
+[32m+[m[32m            raise serializers.ValidationError({[m
+[32m+[m[32m                'acompanantes': 'No se puede repetir un acompañante.'[m
+[32m+[m[32m            })[m
+[32m+[m[32m        if attrs['id_huesped_titular'] in acompanantes:[m
+[32m+[m[32m            raise serializers.ValidationError({[m
+[32m+[m[32m                'acompanantes': 'El titular no puede registrarse como acompañante.'[m
+[32m+[m[32m            })[m
+[32m+[m
+[32m+[m[32m        return attrs[m
+[32m+[m
+[32m+[m
+[32m+[m[32mclass CheckInSerializer(serializers.Serializer):[m
+[32m+[m[32m    acompanantes_extra = serializers.ListField([m
+[32m+[m[32m        child=serializers.IntegerField(min_value=1),[m
+[32m+[m[32m        required=False,[m
+[32m+[m[32m        default=list,[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m
+[32m+[m[32mclass ConsumoCreateSerializer(serializers.Serializer):[m
+[32m+[m[32m    tipo_consumo = serializers.ChoiceField(choices=Consumo.TIPO_CONSUMO)[m
+[32m+[m[32m    descripcion = serializers.CharField(required=False, allow_blank=True, default='')[m
+[32m+[m[32m    cantidad = serializers.DecimalField([m
+[32m+[m[32m        max_digits=10, decimal_places=2, min_value=Decimal('0.01')[m
+[32m+[m[32m    )[m
+[32m+[m[32m    precio_unitario = serializers.DecimalField([m
+[32m+[m[32m        max_digits=10, decimal_places=2, min_value=Decimal('0.00')[m
+[32m+[m[32m    )[m
+[32m+[m[32m    producto_id = serializers.IntegerField([m
+[32m+[m[32m        required=False, allow_null=True, min_value=1[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m
+[32m+[m[32mclass PagoCreateSerializer(serializers.Serializer):[m
+[32m+[m[32m    monto = serializers.DecimalField([m
+[32m+[m[32m        max_digits=10, decimal_places=2, min_value=Decimal('0.01')[m
+[32m+[m[32m    )[m
+[32m+[m[32m    metodo_pago = serializers.ChoiceField(choices=Pago.METODO_PAGO)[m
+[32m+[m[32m    numero_referencia = serializers.CharField(required=False, allow_blank=True, default='')[m
+[32m+[m
+[32m+[m
+ class ConsumoSerializer(serializers.ModelSerializer):[m
+     producto_nombre = serializers.CharField(source='producto.nombre', read_only=True, default=None)[m
+     producto_precio = serializers.CharField(source='producto.precio_venta', read_only=True, default=None)[m
+[1mdiff --git a/backend/apps/reservaciones/services.py b/backend/apps/reservaciones/services.py[m
+[1mindex 40ffa37..4bf3804 100644[m
+[1m--- a/backend/apps/reservaciones/services.py[m
+[1m+++ b/backend/apps/reservaciones/services.py[m
+[36m@@ -1,4 +1,5 @@[m
+[31m-from decimal import Decimal[m
+[32m+[m[32mfrom decimal import Decimal, InvalidOperation[m
+[32m+[m
+ from django.core.exceptions import ValidationError[m
+ from django.db import models, transaction[m
+ from django.utils import timezone[m
+[36m@@ -18,6 +19,22 @@[m [mdef to_decimal(value) -> Decimal:[m
+     return Decimal(str(value))[m
+ [m
+ [m
+[32m+[m[32mdef _to_decimal_validado(value, nombre_campo: str) -> Decimal:[m
+[32m+[m[32m    """Convierte a Decimal y transforma entradas inválidas en 400, no en 500."""[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        return to_decimal(value)[m
+[32m+[m[32m    except (InvalidOperation, TypeError, ValueError):[m
+[32m+[m[32m        raise ValidationError(f'{nombre_campo} debe ser un número válido.')[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef _bloquear_habitacion(habitacion_id) -> Habitacion:[m
+[32m+[m[32m    """Relee la habitación bajo lock; base de la exclusión de solapamientos."""[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        return Habitacion.objects.select_for_update().get(pk=habitacion_id)[m
+[32m+[m[32m    except Habitacion.DoesNotExist:[m
+[32m+[m[32m        raise ValidationError('Habitación no encontrada.')[m
+[32m+[m
+[32m+[m
+ def registrar_pago([m
+     reservacion,[m
+     monto,[m
+[36m@@ -75,6 +92,14 @@[m [mdef _calcular_totales(reservacion, calcular_consumos=False):[m
+ [m
+ [m
+ def _validar_solapamiento(habitacion_id, fecha_entrada, fecha_salida, excluir_reserva=None):[m
+[32m+[m[32m    """Valida solapamiento de fechas.[m
+[32m+[m
+[32m+[m[32m    La habitación se bloquea con ``select_for_update`` en[m
+[32m+[m[32m    ``crear_reservacion``: todas las altas de la misma habitación pasan por[m
+[32m+[m[32m    ese lock, por lo que la consulta de solapamiento no necesita bloquear[m
+[32m+[m[32m    además las reservas (evita un posible deadlock con check-in/check-out,[m
+[32m+[m[32m    que bloquean reserva → habitación).[m
+[32m+[m[32m    """[m
+     qs = Reservacion.objects.filter([m
+         id_habitacion_id=habitacion_id,[m
+         estado__in=['Confirmada', 'EnCurso'],[m
+[36m@@ -87,13 +112,20 @@[m [mdef _validar_solapamiento(habitacion_id, fecha_entrada, fecha_salida, excluir_re[m
+ [m
+ [m
+ def _validar_limite_credito(huesped, nuevo_total):[m
+[31m-    if not huesped.limite_credito or huesped.limite_credito == 0:[m
+[32m+[m[32m    """Valida el crédito del huésped incluyendo reservas activas y por cobrar.[m
+[32m+[m
+[32m+[m[32m    Política: ``limite_credito is None`` significa "sin límite configurado";[m
+[32m+[m[32m    ``0`` significa que no se autoriza crédito nuevo. Se suman las reservas a[m
+[32m+[m[32m    crédito no canceladas (Confirmada, EnCurso y Finalizada con saldo).[m
+[32m+[m[32m    """[m
+[32m+[m[32m    if huesped.limite_credito is None:[m
+         return[m
+[32m+[m
+     pendiente = ([m
+         Reservacion.objects.filter([m
+             id_huesped_titular=huesped,[m
+             modalidad_pago='Crédito',[m
+[31m-            estado='Finalizada',[m
+[32m+[m[32m            estado__in=['Confirmada', 'EnCurso', 'Finalizada'],[m
+             saldo_pendiente__gt=0,[m
+         ).aggregate(total=models.Sum('saldo_pendiente'))['total'][m
+         or Decimal('0.00')[m
+[36m@@ -117,7 +149,18 @@[m [mdef crear_reservacion([m
+     monto_abonado=Decimal('0.00'),[m
+     usuario=None,[m
+ ):[m
+[31m-    monto_abonado = to_decimal(monto_abonado or 0)[m
+[32m+[m[32m    monto_abonado = _to_decimal_validado(monto_abonado or 0, 'El monto abonado')[m
+[32m+[m[32m    if monto_abonado < 0:[m
+[32m+[m[32m        raise ValidationError('El monto abonado no puede ser negativo.')[m
+[32m+[m
+[32m+[m[32m    if modalidad_pago in ('Contado', 'Abono') and not metodo_pago_inicial:[m
+[32m+[m[32m        raise ValidationError('Debe indicar el método de pago inicial.')[m
+[32m+[m[32m    if modalidad_pago == 'Crédito':[m
+[32m+[m[32m        monto_abonado = Decimal('0.00')[m
+[32m+[m[32m        metodo_pago_inicial = None[m
+[32m+[m[32m    elif modalidad_pago == 'Contado':[m
+[32m+[m[32m        # En contado el pago es por el total; el abono no aplica.[m
+[32m+[m[32m        monto_abonado = Decimal('0.00')[m
+ [m
+     try:[m
+         titular = Huesped.objects.get(pk=id_huesped_titular)[m
+[36m@@ -128,24 +171,33 @@[m [mdef crear_reservacion([m
+     if not validar_disponibilidad_huesped(titular.id):[m
+         raise ValidationError('El huésped ya posee una estancia activa.')[m
+ [m
+[31m-    if acompanantes:[m
+[31m-        for acomp_id in acompanantes:[m
+[31m-            if not validar_disponibilidad_huesped(acomp_id):[m
+[31m-                raise ValidationError([m
+[31m-                    f'El acompañante con id {acomp_id} ya posee una estancia activa.'[m
+[31m-                )[m
+[31m-            if acomp_id == titular.id:[m
+[31m-                raise ValidationError('Un acompañante no puede ser el titular.')[m
+[32m+[m[32m    # Normalizar y deduplicar acompañantes (la tabla intermedia tiene[m
+[32m+[m[32m    # unique_together y un duplicado provocaría un 500).[m
+[32m+[m[32m    acompanantes_normalizados = [][m
+[32m+[m[32m    for acomp_id in acompanantes or []:[m
+[32m+[m[32m        try:[m
+[32m+[m[32m            acomp_id = int(acomp_id)[m
+[32m+[m[32m        except (TypeError, ValueError):[m
+[32m+[m[32m            raise ValidationError('Los acompañantes deben enviarse por id.')[m
+[32m+[m[32m        if acomp_id == titular.id:[m
+[32m+[m[32m            raise ValidationError('Un acompañante no puede ser el titular.')[m
+[32m+[m[32m        if acomp_id not in acompanantes_normalizados:[m
+[32m+[m[32m            acompanantes_normalizados.append(acomp_id)[m
+[32m+[m
+[32m+[m[32m    for acomp_id in acompanantes_normalizados:[m
+[32m+[m[32m        if not validar_disponibilidad_huesped(acomp_id):[m
+[32m+[m[32m            raise ValidationError([m
+[32m+[m[32m                f'El acompañante con id {acomp_id} ya posee una estancia activa.'[m
+[32m+[m[32m            )[m
+ [m
+[31m-    total_personas = 1 + (len(acompanantes) if acompanantes else 0)[m
+[32m+[m[32m    total_personas = 1 + len(acompanantes_normalizados)[m
+ [m
+[31m-    try:[m
+[31m-        # Bloqueo pesimista sobre la habitación para prevenir overbooking por condición de carrera[m
+[31m-        habitacion = Habitacion.objects.select_for_update().get(pk=id_habitacion)[m
+[31m-    except Habitacion.DoesNotExist:[m
+[31m-        raise ValidationError('Habitación no encontrada.')[m
+[31m-    if habitacion.estado != 'Disponible':[m
+[31m-        raise ValidationError('La habitación no está disponible.')[m
+[32m+[m[32m    # Bloqueo pesimista sobre la habitación: serializa las altas concurrentes[m
+[32m+[m[32m    # de la misma habitación y evita el overbooking (P0-4).[m
+[32m+[m[32m    habitacion = _bloquear_habitacion(id_habitacion)[m
+[32m+[m[32m    # P1-7: la disponibilidad futura depende del solapamiento de fechas, no[m
+[32m+[m[32m    # del estado operativo actual (una habitación ocupada hoy puede reservarse[m
+[32m+[m[32m    # para la próxima semana).[m
+     if habitacion.capacidad_maxima < total_personas:[m
+         raise ValidationError('La habitación no tiene capacidad suficiente.')[m
+ [m
+[36m@@ -167,7 +219,10 @@[m [mdef crear_reservacion([m
+     empresa_nombre_snapshot = ''[m
+     empresa_rif_snapshot = ''[m
+ [m
+[31m-    if id_empresa is not None and id_empresa != '':[m
+[32m+[m[32m    # Normalizar '' -> None (P1-13); un formulario vacío no debe reventar.[m
+[32m+[m[32m    if id_empresa in ('', None):[m
+[32m+[m[32m        id_empresa = None[m
+[32m+[m[32m    if id_empresa is not None:[m
+         from apps.empresas.models import Empresa[m
+ [m
+         try:[m
+[36m@@ -207,25 +262,31 @@[m [mdef crear_reservacion([m
+         id_huesped=titular,[m
+         rol='Titular',[m
+     )[m
+[31m-    # Insertar acompañantes[m
+[31m-    if acompanantes:[m
+[31m-        for acomp_id in acompanantes:[m
+[31m-            acomp = Huesped.objects.get(pk=acomp_id)[m
+[31m-            ReservacionHuespedes.objects.create([m
+[31m-                id_reservacion=reserva,[m
+[31m-                id_huesped=acomp,[m
+[31m-                rol='Acompañante',[m
+[31m-            )[m
+[32m+[m[32m    # Insertar acompañantes (ya deduplicados)[m
+[32m+[m[32m    for acomp_id in acompanantes_normalizados:[m
+[32m+[m[32m        acomp = Huesped.objects.get(pk=acomp_id)[m
+[32m+[m[32m        ReservacionHuespedes.objects.create([m
+[32m+[m[32m            id_reservacion=reserva,[m
+[32m+[m[32m            id_huesped=acomp,[m
+[32m+[m[32m            rol='Acompañante',[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m    # P1-3: el abono nunca puede superar el total de la reserva.[m
+[32m+[m[32m    if modalidad_pago == 'Abono' and monto_abonado > reserva.total_habitacion:[m
+[32m+[m[32m        raise ValidationError([m
+[32m+[m[32m            'El monto abonado no puede superar el total de la reservación.'[m
+[32m+[m[32m        )[m
+ [m
+     # Manejar pago inicial[m
+     if modalidad_pago == 'Contado':[m
+[31m-        registrar_pago([m
+[31m-            reserva,[m
+[31m-            reserva.total_habitacion,[m
+[31m-            metodo_pago_inicial,[m
+[31m-            numero_referencia_inicial,[m
+[31m-            usuario,[m
+[31m-        )[m
+[32m+[m[32m        if reserva.total_habitacion > 0:[m
+[32m+[m[32m            registrar_pago([m
+[32m+[m[32m                reserva,[m
+[32m+[m[32m                reserva.total_habitacion,[m
+[32m+[m[32m                metodo_pago_inicial,[m
+[32m+[m[32m                numero_referencia_inicial,[m
+[32m+[m[32m                usuario,[m
+[32m+[m[32m            )[m
+         reserva.monto_pagado = reserva.total_habitacion[m
+         reserva.saldo_pendiente = Decimal('0.00')[m
+         reserva.metodo_pago_inicial = metodo_pago_inicial[m
+[36m@@ -250,7 +311,10 @@[m [mdef crear_reservacion([m
+         reserva.monto_pagado = Decimal('0.00')[m
+         reserva.saldo_pendiente = reserva.total_habitacion[m
+ [m
+[31m-    reserva.save()[m
+[32m+[m[32m    reserva.save(update_fields=[[m
+[32m+[m[32m        'monto_pagado', 'saldo_pendiente',[m
+[32m+[m[32m        'metodo_pago_inicial', 'numero_referencia_inicial',[m
+[32m+[m[32m    ])[m
+     registrar_actividad([m
+         'Creación Reserva',[m
+         f'Reserva #{reserva.id} creada para {titular}',[m
+[36m@@ -261,18 +325,74 @@[m [mdef crear_reservacion([m
+ [m
+ [m
+ @transaction.atomic[m
+[31m-def realizar_checkin(reserva_id, usuario):[m
+[31m-    reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)[m
+[32m+[m[32mdef realizar_checkin(reserva_id, usuario, acompanantes_extra=None):[m
+[32m+[m[32m    """Check-in atómico: acompañantes, capacidad, disponibilidad y estado.[m
+[32m+[m
+[32m+[m[32m    Los acompañantes adicionales se insertan dentro de la misma transacción[m
+[32m+[m[32m    que el cambio de estado (P0-7): si algo falla, no queda ningún registro[m
+[32m+[m[32m    parcial.[m
+[32m+[m[32m    """[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)[m
+[32m+[m[32m    except Reservacion.DoesNotExist:[m
+[32m+[m[32m        raise ValidationError('Reservación no encontrada.')[m
+[32m+[m
+     if reserva.estado != 'Confirmada':[m
+         raise ValidationError('La reserva no está confirmada.')[m
+[31m-    habitacion = reserva.id_habitacion[m
+[32m+[m
+[32m+[m[32m    habitacion = _bloquear_habitacion(reserva.id_habitacion_id)[m
+     if habitacion.estado != 'Disponible':[m
+         raise ValidationError('La habitación ya no está disponible.')[m
+ [m
+[31m-    cambiar_estado_habitacion(habitacion, 'Ocupada')[m
+[32m+[m[32m    # Normalizar ids y descartar duplicados.[m
+[32m+[m[32m    nuevos_ids = [][m
+[32m+[m[32m    for acomp_id in acompanantes_extra or []:[m
+[32m+[m[32m        try:[m
+[32m+[m[32m            acomp_id = int(acomp_id)[m
+[32m+[m[32m        except (TypeError, ValueError):[m
+[32m+[m[32m            raise ValidationError('Los acompañantes deben enviarse por id.')[m
+[32m+[m[32m        if acomp_id == reserva.id_huesped_titular_id:[m
+[32m+[m[32m            raise ValidationError('El titular no puede registrarse como acompañante.')[m
+[32m+[m[32m        if acomp_id not in nuevos_ids:[m
+[32m+[m[32m            nuevos_ids.append(acomp_id)[m
+[32m+[m
+[32m+[m[32m    ids_existentes = set([m
+[32m+[m[32m        reserva.huespedes_secundarios.filter(rol='Acompañante').values_list([m
+[32m+[m[32m            'id_huesped_id', flat=True[m
+[32m+[m[32m        )[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    from apps.huespedes.services import validar_disponibilidad_huesped[m
+[32m+[m
+[32m+[m[32m    for acomp_id in nuevos_ids:[m
+[32m+[m[32m        try:[m
+[32m+[m[32m            Huesped.objects.get(pk=acomp_id)[m
+[32m+[m[32m        except Huesped.DoesNotExist:[m
+[32m+[m[32m            raise ValidationError(f'El acompañante con id {acomp_id} no existe.')[m
+[32m+[m
+[32m+[m[32m        # Si ya forma parte de esta reserva no hace falta revalidarlo.[m
+[32m+[m[32m        if acomp_id not in ids_existentes and not validar_disponibilidad_huesped(acomp_id):[m
+[32m+[m[32m            raise ValidationError([m
+[32m+[m[32m                f'El acompañante con id {acomp_id} ya posee una estancia activa.'[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m    total_personas = 1 + len(ids_existentes.union(nuevos_ids))[m
+[32m+[m[32m    if total_personas > habitacion.capacidad_maxima:[m
+[32m+[m[32m        raise ValidationError('La habitación no tiene capacidad suficiente.')[m
+[32m+[m
+[32m+[m[32m    for acomp_id in nuevos_ids:[m
+[32m+[m[32m        if acomp_id in ids_existentes:[m
+[32m+[m[32m            continue[m
+[32m+[m[32m        ReservacionHuespedes.objects.create([m
+[32m+[m[32m            id_reservacion=reserva,[m
+[32m+[m[32m            id_huesped_id=acomp_id,[m
+[32m+[m[32m            rol='Acompañante',[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m    cambiar_estado_habitacion(habitacion, 'Ocupada', usuario=usuario)[m
+     reserva.estado = 'EnCurso'[m
+     reserva.fecha_checkin_real = timezone.now()[m
+[31m-    reserva.save()[m
+[32m+[m[32m    reserva.save(update_fields=['estado', 'fecha_checkin_real'])[m
+     registrar_actividad([m
+         'Check‑in',[m
+         f'Check‑in habitación {habitacion.numero} - {reserva.id_huesped_titular}',[m
+[36m@@ -284,21 +404,26 @@[m [mdef realizar_checkin(reserva_id, usuario):[m
+ [m
+ @transaction.atomic[m
+ def realizar_checkout(reserva_id, usuario):[m
+[31m-    reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)[m
+[32m+[m[32m    except Reservacion.DoesNotExist:[m
+[32m+[m[32m        raise ValidationError('Reservación no encontrada.')[m
+[32m+[m
+     if reserva.estado != 'EnCurso':[m
+         raise ValidationError('La reserva no está en curso.')[m
+ [m
+     if reserva.modalidad_pago in ['Contado', 'Abono'] and reserva.saldo_pendiente > 0:[m
+         raise ValidationError('El saldo pendiente debe ser 0 para cerrar la reserva.')[m
+ [m
+[31m-    habitacion = reserva.id_habitacion[m
+[31m-    if habitacion.estado != 'Limpieza':[m
+[31m-        habitacion.estado = 'Limpieza'[m
+[31m-        habitacion.save()[m
+[32m+[m[32m    habitacion = _bloquear_habitacion(reserva.id_habitacion_id)[m
+[32m+[m[32m    # P1-8: el paso a Limpieza pasa por la máquina de estados (lock + log),[m
+[32m+[m[32m    # no por un save() directo que saltaba las transiciones.[m
+[32m+[m[32m    if habitacion.estado == 'Ocupada':[m
+[32m+[m[32m        cambiar_estado_habitacion(habitacion, 'Limpieza', usuario=usuario)[m
+ [m
+     reserva.estado = 'Finalizada'[m
+     reserva.fecha_checkout_real = timezone.now()[m
+[31m-    reserva.save()[m
+[32m+[m[32m    reserva.save(update_fields=['estado', 'fecha_checkout_real'])[m
+     registrar_actividad([m
+         'Check‑out',[m
+         f'Check‑out habitación {habitacion.numero} - {reserva.id_huesped_titular}',[m
+[36m@@ -312,20 +437,49 @@[m [mdef realizar_checkout(reserva_id, usuario):[m
+ def agregar_consumo([m
+     reserva_id, tipo, descripcion, cantidad, precio_unitario, producto=None, usuario=None[m
+ ):[m
+[31m-    reserva = Reservacion.objects.get(pk=reserva_id)[m
+[32m+[m[32m    cantidad = _to_decimal_validado(cantidad, 'La cantidad')[m
+[32m+[m[32m    precio_unitario = _to_decimal_validado(precio_unitario, 'El precio unitario')[m
+[32m+[m
+[32m+[m[32m    if cantidad <= 0:[m
+[32m+[m[32m        raise ValidationError('La cantidad debe ser mayor a 0.')[m
+[32m+[m[32m    if precio_unitario < 0:[m
+[32m+[m[32m        raise ValidationError('El precio unitario no puede ser negativo.')[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)[m
+[32m+[m[32m    except Reservacion.DoesNotExist:[m
+[32m+[m[32m        raise ValidationError('Reservación no encontrada.')[m
+[32m+[m
+     if reserva.estado not in ['EnCurso', 'Confirmada']:[m
+         raise ValidationError('Solo se pueden cargar consumos a reservas en curso.')[m
+ [m
+[32m+[m[32m    producto_obj = None[m
+[32m+[m[32m    if producto is not None:[m
+[32m+[m[32m        from apps.inventario.models import Producto[m
+[32m+[m[32m        from apps.inventario.services import registrar_salida_consumo[m
+[32m+[m
+[32m+[m[32m        producto_id = getattr(producto, 'pk', producto)[m
+[32m+[m[32m        try:[m
+[32m+[m[32m            producto_obj = Producto.objects.get(pk=producto_id)[m
+[32m+[m[32m        except (Producto.DoesNotExist, TypeError, ValueError):[m
+[32m+[m[32m            raise ValidationError('El producto seleccionado no existe.')[m
+[32m+[m
+[32m+[m[32m        # P1-5: descuenta stock y registra el movimiento en la misma[m
+[32m+[m[32m        # transacción; si no hay stock suficiente lanza ValidationError.[m
+[32m+[m[32m        registrar_salida_consumo(producto_obj.pk, cantidad, reserva.id, usuario)[m
+[32m+[m
+     consumo = Consumo.objects.create([m
+         id_reservacion=reserva,[m
+         tipo_consumo=tipo,[m
+         descripcion=descripcion,[m
+         cantidad=cantidad,[m
+         precio_unitario=precio_unitario,[m
+[31m-        producto=producto,[m
+[32m+[m[32m        producto=producto_obj,[m
+     )[m
+     _calcular_totales(reserva, calcular_consumos=True)[m
+[31m-    reserva.save()[m
+[32m+[m[32m    reserva.save(update_fields=[[m
+[32m+[m[32m        'monto_total_consumos', 'monto_total_final', 'saldo_pendiente',[m
+[32m+[m[32m    ])[m
+     registrar_actividad([m
+         'Consumo',[m
+         f'Consumo {tipo} por ${consumo.total} agregado a reserva #{reserva.id}',[m
+[36m@@ -336,7 +490,7 @@[m [mdef agregar_consumo([m
+ [m
+ [m
+ def registrar_pago_extra(reserva_id, monto, metodo_pago, numero_referencia='', usuario=None):[m
+[31m-    monto = to_decimal(monto)[m
+[32m+[m[32m    monto = _to_decimal_validado(monto, 'El monto')[m
+     if monto <= Decimal('0.00'):[m
+         raise ValidationError('El monto debe ser mayor a 0.')[m
+ [m
+[36m@@ -378,14 +532,34 @@[m [mdef registrar_pago_extra(reserva_id, monto, metodo_pago, numero_referencia='', u[m
+         return pago[m
+ [m
+ [m
+[32m+[m[32m@transaction.atomic[m
+ def cancelar_reservacion(reserva_id, motivo, acta='', usuario=None):[m
+[31m-    reserva = Reservacion.objects.get(pk=reserva_id)[m
+[31m-    if reserva.estado not in ['Confirmada', 'EnCurso']:[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)[m
+[32m+[m[32m    except Reservacion.DoesNotExist:[m
+[32m+[m[32m        raise ValidationError('Reservación no encontrada.')[m
+[32m+[m
+[32m+[m[32m    estado_anterior = reserva.estado[m
+[32m+[m[32m    if estado_anterior not in ['Confirmada', 'EnCurso']:[m
+         raise ValidationError('Solo se pueden cancelar reservas confirmadas o en curso.')[m
+[32m+[m
+     reserva.estado = 'Cancelada'[m
+     reserva.motivo_cancelacion = motivo[m
+     reserva.acta = acta[m
+[31m-    reserva.save()[m
+[32m+[m[32m    reserva.save(update_fields=['estado', 'motivo_cancelacion', 'acta'])[m
+[32m+[m
+[32m+[m[32m    # P0-8: una reserva EnCurso bloquea la habitación como Ocupada. Al[m
+[32m+[m[32m    # cancelarla hay que liberarla pasando por la máquina de estados.[m
+[32m+[m[32m    if estado_anterior == 'EnCurso':[m
+[32m+[m[32m        habitacion = _bloquear_habitacion(reserva.id_habitacion_id)[m
+[32m+[m[32m        if habitacion.estado == 'Ocupada':[m
+[32m+[m[32m            cambiar_estado_habitacion([m
+[32m+[m[32m                habitacion,[m
+[32m+[m[32m                'Limpieza',[m
+[32m+[m[32m                notas=f'Cancelación de reserva #{reserva.id}',[m
+[32m+[m[32m                usuario=usuario,[m
+[32m+[m[32m            )[m
+[32m+[m
+     registrar_actividad([m
+         'Cancelación',[m
+         f'Reserva #{reserva.id} cancelada: {motivo}',[m
+[1mdiff --git a/backend/apps/reservaciones/views.py b/backend/apps/reservaciones/views.py[m
+[1mindex f7f5efe..abf3a8a 100644[m
+[1m--- a/backend/apps/reservaciones/views.py[m
+[1m+++ b/backend/apps/reservaciones/views.py[m
+[36m@@ -5,10 +5,17 @@[m [mfrom rest_framework import status[m
+ from django.db.models import Prefetch[m
+ from django.shortcuts import get_object_or_404[m
+ from django.core.exceptions import ValidationError[m
+[31m-from datetime import datetime[m
+ [m
+ from .models import Reservacion, Consumo, Pago, ReservacionHuespedes[m
+[31m-from .serializers import ReservacionSerializer, ConsumoSerializer, PagoSerializer[m
+[32m+[m[32mfrom .serializers import ([m
+[32m+[m[32m    CheckInSerializer,[m
+[32m+[m[32m    ConsumoCreateSerializer,[m
+[32m+[m[32m    ConsumoSerializer,[m
+[32m+[m[32m    PagoCreateSerializer,[m
+[32m+[m[32m    PagoSerializer,[m
+[32m+[m[32m    ReservacionCreateSerializer,[m
+[32m+[m[32m    ReservacionSerializer,[m
+[32m+[m[32m)[m
+ from . import services[m
+ [m
+ [m
+[36m@@ -51,36 +58,19 @@[m [mdef lista_reservaciones(request):[m
+         return Response(serializer.data)[m
+ [m
+     elif request.method == 'POST':[m
+[31m-        data = request.data.copy()[m
+[31m-        try:[m
+[31m-            data['fecha_entrada'] = datetime.strptime(data['fecha_entrada'], '%Y-%m-%d').date()[m
+[31m-            data['fecha_salida'] = datetime.strptime(data['fecha_salida'], '%Y-%m-%d').date()[m
+[31m-        except ValueError:[m
+[31m-            return Response({'error': 'Formato de fecha inválido. Use YYYY-MM-DD.'}, status=status.HTTP_400_BAD_REQUEST)[m
+[31m-[m
+[31m-        acompanantes = data.pop('acompanantes', [])[m
+[31m-        monto_abonado = data.pop('monto_abonado', '0.00')[m
+[32m+[m[32m        serializer = ReservacionCreateSerializer(data=request.data)[m
+[32m+[m[32m        if not serializer.is_valid():[m
+[32m+[m[32m            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)[m
+ [m
+         try:[m
+             reserva = services.crear_reservacion([m
+[31m-                id_huesped_titular=data['id_huesped_titular'],[m
+[31m-                id_habitacion=data['id_habitacion'],[m
+[31m-                id_empresa=data.get('id_empresa'),[m
+[31m-                fecha_entrada=data['fecha_entrada'],[m
+[31m-                fecha_salida=data['fecha_salida'],[m
+[31m-                modalidad_pago=data.get('modalidad_pago', 'Contado'),[m
+[31m-                requiere_factura=data.get('requiere_factura', False),[m
+[31m-                acompanantes=acompanantes,[m
+[31m-                metodo_pago_inicial=data.get('metodo_pago_inicial'),[m
+[31m-                numero_referencia_inicial=data.get('numero_referencia_inicial', ''),[m
+[31m-                monto_abonado=monto_abonado,[m
+[31m-                usuario=request.user[m
+[32m+[m[32m                **serializer.validated_data,[m
+[32m+[m[32m                usuario=request.user,[m
+             )[m
+             return Response(ReservacionSerializer(reserva).data, status=status.HTTP_201_CREATED)[m
+         except ValidationError as e:[m
+[31m-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)[m
+[31m-        except KeyError as e:[m
+[31m-            return Response({'error': f'Falta campo requerido: {e}'}, status=status.HTTP_400_BAD_REQUEST)[m
+[32m+[m[32m            detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)[m
+[32m+[m[32m            return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)[m
+ [m
+ [m
+ @api_view(['GET', 'PUT', 'PATCH'])[m
+[36m@@ -93,10 +83,15 @@[m [mdef detalle_reservacion(request, pk):[m
+     elif request.method in ('PUT', 'PATCH'):[m
+         allowed_fields = ['requiere_factura', 'acta', 'motivo_cancelacion'][m
+         data = request.data[m
+[32m+[m[32m        actualizados = [][m
+         for field in allowed_fields:[m
+             if field in data:[m
+                 setattr(reserva, field, data[field])[m
+[31m-        reserva.save()[m
+[32m+[m[32m                actualizados.append(field)[m
+[32m+[m[32m        if actualizados:[m
+[32m+[m[32m            # No usar save() completo: el snapshot de precio no se toca y no[m
+[32m+[m[32m            # se disparan recálculos accidentales.[m
+[32m+[m[32m            reserva.save(update_fields=actualizados)[m
+         return Response(ReservacionSerializer(reserva).data)[m
+     return Response(status=status.HTTP_405_METHOD_NOT_ALLOWED)[m
+ [m
+[36m@@ -104,23 +99,20 @@[m [mdef detalle_reservacion(request, pk):[m
+ @api_view(['POST'])[m
+ @permission_classes([IsAuthenticated])[m
+ def checkin_reservacion(request, pk):[m
+[32m+[m[32m    serializer = CheckInSerializer(data=request.data)[m
+[32m+[m[32m    if not serializer.is_valid():[m
+[32m+[m[32m        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)[m
+[32m+[m
+     try:[m
+[31m-        acompanantes_extra = request.data.get('acompanantes_extra', [])[m
+[31m-        if acompanantes_extra:[m
+[31m-            reserva = get_object_or_404(Reservacion, pk=pk)[m
+[31m-            from .models import ReservacionHuespedes[m
+[31m-            from apps.huespedes.models import Huesped[m
+[31m-            for acomp_id in acompanantes_extra:[m
+[31m-                h = get_object_or_404(Huesped, pk=acomp_id)[m
+[31m-                ReservacionHuespedes.objects.get_or_create([m
+[31m-                    id_reservacion=reserva,[m
+[31m-                    id_huesped=h,[m
+[31m-                    defaults={'rol': 'Acompañante'}[m
+[31m-                )[m
+[31m-        reserva = services.realizar_checkin(pk, request.user)[m
+[32m+[m[32m        reserva = services.realizar_checkin([m
+[32m+[m[32m            pk,[m
+[32m+[m[32m            request.user,[m
+[32m+[m[32m            acompanantes_extra=serializer.validated_data.get('acompanantes_extra', []),[m
+[32m+[m[32m        )[m
+         return Response(ReservacionSerializer(reserva).data)[m
+     except ValidationError as e:[m
+[31m-        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)[m
+[32m+[m[32m        detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)[m
+[32m+[m[32m        return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)[m
+ [m
+ [m
+ @api_view(['POST'])[m
+[36m@@ -176,27 +168,30 @@[m [mdef consumos_reservacion(request, pk):[m
+         serializer = ConsumoSerializer(consumos, many=True)[m
+         return Response(serializer.data)[m
+     elif request.method == 'POST':[m
+[31m-        data = request.data[m
+[32m+[m[32m        serializer = ConsumoCreateSerializer(data=request.data)[m
+[32m+[m[32m        if not serializer.is_valid():[m
+[32m+[m[32m            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)[m
+[32m+[m
+[32m+[m[32m        datos = serializer.validated_data[m
+         try:[m
+             producto = None[m
+[31m-            if data.get('producto_id'):[m
+[32m+[m[32m            if datos.get('producto_id'):[m
+                 from apps.inventario.models import Producto[m
+[31m-                producto = get_object_or_404(Producto, pk=data['producto_id'])[m
+[32m+[m[32m                producto = get_object_or_404(Producto, pk=datos['producto_id'])[m
+ [m
+             consumo = services.agregar_consumo([m
+                 reserva_id=pk,[m
+[31m-                tipo=data['tipo_consumo'],[m
+[31m-                descripcion=data.get('descripcion', ''),[m
+[31m-                cantidad=data['cantidad'],[m
+[31m-                precio_unitario=data['precio_unitario'],[m
+[32m+[m[32m                tipo=datos['tipo_consumo'],[m
+[32m+[m[32m                descripcion=datos.get('descripcion', ''),[m
+[32m+[m[32m                cantidad=datos['cantidad'],[m
+[32m+[m[32m                precio_unitario=datos['precio_unitario'],[m
+                 producto=producto,[m
+                 usuario=request.user[m
+             )[m
+             return Response(ConsumoSerializer(consumo).data, status=status.HTTP_201_CREATED)[m
+         except ValidationError as e:[m
+[31m-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)[m
+[31m-        except KeyError as e:[m
+[31m-            return Response({'error': f'Falta campo requerido: {e}'}, status=status.HTTP_400_BAD_REQUEST)[m
+[32m+[m[32m            detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)[m
+[32m+[m[32m            return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)[m
+ [m
+ [m
+ @api_view(['GET', 'POST'])[m
+[36m@@ -208,20 +203,23 @@[m [mdef pagos_reservacion(request, pk):[m
+         serializer = PagoSerializer(pagos, many=True)[m
+         return Response(serializer.data)[m
+     elif request.method == 'POST':[m
+[31m-        data = request.data[m
+[32m+[m[32m        serializer = PagoCreateSerializer(data=request.data)[m
+[32m+[m[32m        if not serializer.is_valid():[m
+[32m+[m[32m            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)[m
+[32m+[m
+[32m+[m[32m        datos = serializer.validated_data[m
+         try:[m
+             pago = services.registrar_pago_extra([m
+                 reserva_id=pk,[m
+[31m-                monto=data['monto'],[m
+[31m-                metodo_pago=data['metodo_pago'],[m
+[31m-                numero_referencia=data.get('numero_referencia', ''),[m
+[32m+[m[32m                monto=datos['monto'],[m
+[32m+[m[32m                metodo_pago=datos['metodo_pago'],[m
+[32m+[m[32m                numero_referencia=datos.get('numero_referencia', ''),[m
+                 usuario=request.user[m
+             )[m
+             return Response(PagoSerializer(pago).data, status=status.HTTP_201_CREATED)[m
+         except ValidationError as e:[m
+[31m-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)[m
+[31m-        except KeyError as e:[m
+[31m-            return Response({'error': f'Falta campo requerido: {e}'}, status=status.HTTP_400_BAD_REQUEST)[m
+[32m+[m[32m            detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)[m
+[32m+[m[32m            return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)[m
+ [m
+ [m
+ @api_view(['GET'])[m
+[1mdiff --git a/frontend/src/lib/components/dashboard/RoomMap.svelte b/frontend/src/lib/components/dashboard/RoomMap.svelte[m
+[1mindex 2f59a2a..a6e7261 100644[m
+[1m--- a/frontend/src/lib/components/dashboard/RoomMap.svelte[m
+[1m+++ b/frontend/src/lib/components/dashboard/RoomMap.svelte[m
+[36m@@ -11,7 +11,8 @@[m
+         piso: number;[m
+         categoria_tipo: string;[m
+         precio_por_noche: string;[m
+[31m-        estado: string;[m
+[32m+[m[32m        precio_empresa?: string | null;[m
+[32m+[m[32m        estado: 'Disponible' | 'Ocupada' | 'Limpieza' | 'Mantenimiento' | 'Obra';[m
+         capacidad_maxima: number;[m
+     }[m
+ [m
+[36m@@ -87,11 +88,15 @@[m
+         habSeleccionada = null;[m
+     }[m
+ [m
+[31m-    async function cambiarEstado(habId: number, nuevoEstado: string) {[m
+[32m+[m[32m    async function cambiarEstado([m
+[32m+[m[32m        habId: number,[m
+[32m+[m[32m        nuevoEstado: Habitacion['estado'],[m
+[32m+[m[32m        esEmergencia = false,[m
+[32m+[m[32m    ) {[m
+         if (cambiando) return;[m
+         cambiando = true;[m
+         try {[m
+[31m-            await cambiarEstadoHabitacion(habId, nuevoEstado);[m
+[32m+[m[32m            await cambiarEstadoHabitacion(habId, nuevoEstado, undefined, esEmergencia);[m
+             toast.success(`Habitación actualizada a ${nuevoEstado}.`);[m
+             cerrarPopup();[m
+             await onrefresh?.();[m
+[1mdiff --git a/frontend/src/lib/components/habitaciones/RoomForm.svelte b/frontend/src/lib/components/habitaciones/RoomForm.svelte[m
+[1mindex e2e13ca..ee10491 100644[m
+[1m--- a/frontend/src/lib/components/habitaciones/RoomForm.svelte[m
+[1m+++ b/frontend/src/lib/components/habitaciones/RoomForm.svelte[m
+[36m@@ -101,7 +101,11 @@[m
+         formData.append('categoria_tipo', categoria_tipo);[m
+         formData.append('precio_por_noche', String(precio_por_noche));[m
+         formData.append('precio_empresa', precio_empresa !== '' ? String(precio_empresa) : '');[m
+[31m-        formData.append('estado', estado);[m
+[32m+[m[32m        // El estado solo se fija al crear. En edición se cambia por el[m
+[32m+[m[32m        // endpoint de transiciones (PATCH /habitaciones/{id}/ lo ignora).[m
+[32m+[m[32m        if (!id) {[m
+[32m+[m[32m            formData.append('estado', estado);[m
+[32m+[m[32m        }[m
+         formData.append('notas', notas);[m
+ [m
+         if (imagenFile) {[m
+[36m@@ -170,7 +174,16 @@[m
+         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">[m
+             <InputHotel label="Número" bind:value={numero} required placeholder="Ej: 201" />[m
+             <InputHotel label="Piso" type="number" bind:value={piso} required min="1" max="20" />[m
+[31m-            <Select label="Estado" options={estadosHabitacion} bind:value={estado} required />[m
+[32m+[m[32m            {#if id}[m
+[32m+[m[32m                <div class="space-y-1">[m
+[32m+[m[32m                    <p class="block text-sm font-medium tracking-wide text-hotel-text-secondary">Estado</p>[m
+[32m+[m[32m                    <div class="rounded-lg px-4 py-3.5 text-sm bg-hotel-bg/50 text-hotel-text-secondary border border-hotel-border">[m
+[32m+[m[32m                        {estado} · se cambia desde el mapa de habitaciones[m
+[32m+[m[32m                    </div>[m
+[32m+[m[32m                </div>[m
+[32m+[m[32m            {:else}[m
+[32m+[m[32m                <Select label="Estado" options={estadosHabitacion} bind:value={estado} required />[m
+[32m+[m[32m            {/if}[m
+         </div>[m
+     </div>[m
+ [m
+[1mdiff --git a/frontend/src/lib/services/habitaciones.ts b/frontend/src/lib/services/habitaciones.ts[m
+[1mindex 12847c8..a001077 100644[m
+[1m--- a/frontend/src/lib/services/habitaciones.ts[m
+[1m+++ b/frontend/src/lib/services/habitaciones.ts[m
+[36m@@ -24,10 +24,15 @@[m [mexport function updateHabitacion(id: number, data: Partial<HabitacionCreate>): P[m
+     });[m
+ }[m
+ [m
+[31m-export function cambiarEstadoHabitacion(id: number, estado: string, notas?: string): Promise<Habitacion> {[m
+[32m+[m[32mexport function cambiarEstadoHabitacion([m
+[32m+[m[32m    id: number,[m
+[32m+[m[32m    estado: Habitacion['estado'],[m
+[32m+[m[32m    notas?: string,[m
+[32m+[m[32m    esEmergencia = false,[m
+[32m+[m[32m): Promise<Habitacion> {[m
+     return apiFetch<Habitacion>(`/habitaciones/${id}/cambiar-estado/`, {[m
+         method: 'POST',[m
+[31m-        body: JSON.stringify({ estado, notas }),[m
+[32m+[m[32m        body: JSON.stringify({ estado, notas, es_emergencia: esEmergencia }),[m
+     });[m
+ }[m
+ [m
+[1mdiff --git a/frontend/src/lib/types/habitacion.ts b/frontend/src/lib/types/habitacion.ts[m
+[1mindex 12467d9..58f62a1 100644[m
+[1m--- a/frontend/src/lib/types/habitacion.ts[m
+[1m+++ b/frontend/src/lib/types/habitacion.ts[m
+[36m@@ -6,7 +6,8 @@[m [mexport interface Habitacion {[m
+     capacidad_maxima: number;[m
+     categoria_tipo: string;[m
+     precio_por_noche: string;[m
+[31m-    estado: 'Limpia' | 'Ocupada' | 'Sucia' | 'Mantenimiento' | 'Obra';[m
+[32m+[m[32m    precio_empresa?: string | null;[m
+[32m+[m[32m    estado: 'Disponible' | 'Ocupada' | 'Limpieza' | 'Mantenimiento' | 'Obra';[m
+     notas: string;[m
+     imagen: string | null;[m
+     imagen_url: string | null;[m
