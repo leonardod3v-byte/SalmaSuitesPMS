@@ -20,6 +20,7 @@
         cancelarReservacion,
     } from '$lib/services/reservaciones';
     import type { Reservacion, Consumo, Pago } from '$lib/types/reservacion';
+    import { abrirBlobEnPestana } from '$utils/blob';
 
     let reservacion = $state<Reservacion | null>(null);
     let consumos = $state<Consumo[]>([]);
@@ -123,9 +124,9 @@
             if (!res.ok) throw new Error('Error al generar la hoja');
 
             const blob = await res.blob();
-            const url = URL.createObjectURL(blob);
-            window.open(url, '_blank');
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            if (!abrirBlobEnPestana(blob)) {
+                throw new Error('El navegador bloqueó la pestaña del PDF. Habilita las ventanas emergentes e inténtalo de nuevo.');
+            }
         } catch (err: any) {
             toast.error(err.message || 'Error al abrir la hoja');
         }

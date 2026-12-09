@@ -17,6 +17,7 @@
     import { toast } from '$lib/stores/toast';
     import type { Reservacion } from '$lib/types/reservacion';
     import type { Habitacion } from '$lib/types/habitacion';
+    import { abrirBlobEnPestana } from '$utils/blob';
 
     let reservaciones = $state<Reservacion[]>([]);
     let habitaciones = $state<Habitacion[]>([]);
@@ -136,11 +137,9 @@
             }
 
             const blob = await res.blob();
-            const url = URL.createObjectURL(blob);
-
-            window.open(url, '_blank');
-
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            if (!abrirBlobEnPestana(blob)) {
+                throw new Error('El navegador bloqueó la pestaña del PDF. Habilita las ventanas emergentes e inténtalo de nuevo.');
+            }
         } catch (err: any) {
             toast.error(err.message || 'Error al abrir el PDF');
         }

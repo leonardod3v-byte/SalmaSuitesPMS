@@ -1,5 +1,6 @@
 import { apiFetch } from "./api";
 import type { Huesped, HuespedCreate } from "$lib/types/huesped";
+import { descargarBlob } from "$utils/blob";
 
 export function fetchHuespedes(params?: string): Promise<Huesped[]> {
     const query = params ? `?${params}` : "";
@@ -47,12 +48,5 @@ export async function exportarHuespedes(): Promise<void> {
     }
 
     const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `huespedes_${new Date().toISOString().split('T')[0]}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
+    descargarBlob(blob, `huespedes_${new Date().toISOString().split('T')[0]}.xlsx`);
 }

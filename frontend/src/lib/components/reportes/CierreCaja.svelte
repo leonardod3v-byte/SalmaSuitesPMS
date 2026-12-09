@@ -7,6 +7,7 @@
     import Loading from '$components/ui/Loading.svelte';
     import Icon from '$components/ui/Icons.svelte';
     import { fetchDiario, confirmarCierre } from '$lib/services/reportes';
+    import { abrirBlobEnPestana } from '$utils/blob';
     import type { ResumenDiario } from '$lib/types/reporte';
 
     let fecha = $state(new Date().toISOString().split('T')[0]);
@@ -52,9 +53,9 @@
             if (!res.ok) throw new Error('Error al generar el PDF');
 
             const blob = await res.blob();
-            const url = URL.createObjectURL(blob);
-            window.open(url, '_blank');
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            if (!abrirBlobEnPestana(blob)) {
+                throw new Error('El navegador bloqueó la pestaña del PDF. Habilita las ventanas emergentes e inténtalo de nuevo.');
+            }
         } catch (err: any) {
             toast.error(err.message || 'Error al abrir el PDF');
         }
