@@ -3,10 +3,15 @@
   import { auth } from '$stores/auth.svelte';
   import { browser } from '$app/environment';
   import Icon from '$components/ui/Icons.svelte';
+  import Modal from '$components/ui/Modal.svelte';
   import { fade } from 'svelte/transition';
 
   let collapsed = $state(false);
   let mobileOpen = $state(false);
+  let infoOpen = $state(false);
+
+  const creditos =
+    'Desarrollado por estudiantes del PNF Informatica de la UTD Francisco Tamayo:\n\nJose Noa\nYhon Gascon\nWilmaiker Carreño\nAlexander Jimenez\nFernando Ochoa\nEliu Contreras';
 
   if (browser) {
     collapsed = localStorage.getItem('sidebar-collapsed') === 'true';
@@ -18,6 +23,11 @@
   }
 
   const logout = () => auth.logout();
+
+  function abrirInfo() {
+    infoOpen = true;
+    mobileOpen = false;
+  }
 
   type MenuKey = 'dashboard' | 'habitaciones' | 'huespedes' | 'empresas' | 'reservaciones' | 'inventario' | 'reportes' | 'user' | 'config';
   const menuPrincipal: { key: MenuKey; label: string; href: string }[] = [
@@ -155,8 +165,23 @@
       {/if}
     </nav>
 
-    <!-- Logout -->
+    <!-- Footer: información y logout -->
     <div class="p-3 border-t border-hotel-border shrink-0 bg-hotel-bg">
+      <button
+        type="button"
+        onclick={abrirInfo}
+        class="flex items-center gap-4 px-3 py-2 rounded-xl w-full text-hotel-text-tertiary hover:text-hotel-gold hover:bg-hotel-surface transition-colors"
+        aria-label="Acerca de SalmaSuites PMS y manual de usuario"
+        title="Acerca de"
+      >
+        <div class="shrink-0 w-6 h-6 flex items-center justify-center">
+          <Icon name="info" class="w-4 h-4" />
+        </div>
+        {#if !collapsed}
+          <span class="font-bold text-[10px] uppercase tracking-wider truncate">Acerca de</span>
+        {/if}
+      </button>
+
       <button
         type="button"
         onclick={logout}
@@ -186,3 +211,45 @@
     </div>
   </button>
 </aside>
+
+{#if infoOpen}
+  <Modal
+    title="Acerca de SalmaSuites PMS"
+    subtitle="Información del sistema"
+    maxWidth="max-w-lg"
+    onclose={() => (infoOpen = false)}
+  >
+    <div class="space-y-6">
+      <!-- Manual de usuario -->
+      <a
+        href="/manual-usuario-salmasuites.pdf"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="group flex items-center gap-3 p-4 rounded-xl border border-hotel-border bg-hotel-bg/40 hover:border-hotel-gold/60 hover:bg-hotel-surface-hover transition-colors"
+      >
+        <div class="w-10 h-10 rounded-lg bg-hotel-gold/10 border border-hotel-gold/30 flex items-center justify-center shrink-0 text-hotel-gold">
+          <Icon name="file-text" class="w-5 h-5" />
+        </div>
+        <div class="min-w-0 flex-1">
+          <p class="text-sm font-bold text-hotel-text-primary">Manual de Usuario</p>
+          <p class="text-xs text-hotel-text-tertiary">Abrir en una pestaña nueva (PDF)</p>
+        </div>
+        <Icon
+          name="external-link"
+          class="w-4 h-4 shrink-0 text-hotel-text-tertiary group-hover:text-hotel-gold transition-colors"
+        />
+      </a>
+
+      <!-- Créditos -->
+      <div>
+        <p class="text-[10px] font-black uppercase tracking-[0.2em] text-hotel-gold mb-3">
+          Créditos
+        </p>
+        <p class="text-sm text-hotel-text-secondary leading-relaxed whitespace-pre-line">
+          {creditos}
+        </p>
+      </div>
+    </div>
+  </Modal>
+{/if}
+
