@@ -470,6 +470,11 @@ def actividad_usuario(request, pk):
     except User.DoesNotExist:
         return Response({'error': 'Usuario no encontrado.'}, status=status.HTTP_404_NOT_FOUND)
 
-    actividades = ActividadLog.objects.filter(id_usuario=user).order_by('-fecha_hora')[:50]
+    # ActividadLogSerializer lee id_usuario.username: se evita una consulta por fila.
+    actividades = (
+        ActividadLog.objects.filter(id_usuario=user)
+        .select_related('id_usuario')
+        .order_by('-fecha_hora')[:50]
+    )
     serializer = ActividadLogSerializer(actividades, many=True)
     return Response(serializer.data)

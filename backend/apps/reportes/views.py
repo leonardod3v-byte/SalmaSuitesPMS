@@ -61,7 +61,13 @@ def ingresos_periodo(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def hoja_huesped_pdf(request, reserva_id):
-    reserva = get_object_or_404(Reservacion, pk=reserva_id)
+    # El PDF accede a habitación y ocupación del titular: se resuelven aquí.
+    reserva = get_object_or_404(
+        Reservacion.objects.select_related(
+            'id_habitacion', 'id_huesped_titular__ocupacion'
+        ),
+        pk=reserva_id,
+    )
     buffer = generar_hoja_huesped(reserva)
 
     nombre_huesped = f"{reserva.id_huesped_titular.nombres}_{reserva.id_huesped_titular.apellidos}".replace(' ', '_')

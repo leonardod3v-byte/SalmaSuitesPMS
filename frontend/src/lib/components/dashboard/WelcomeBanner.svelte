@@ -13,10 +13,42 @@
   let { stats = { checkIns: 0, checkOuts: 0 } }: Props = $props();
 
   let time = $state(new Date());
+  let intervalo: ReturnType<typeof setInterval> | undefined;
+
+  function actualizarHora() {
+    time = new Date();
+  }
+
+  function detenerReloj() {
+    if (intervalo !== undefined) {
+      clearInterval(intervalo);
+      intervalo = undefined;
+    }
+  }
+
+  function iniciarReloj() {
+    detenerReloj();
+    // El reloj no aporta nada con la pestaña oculta; se reanuda al volver.
+    if (document.hidden) return;
+    intervalo = setInterval(actualizarHora, 1000);
+  }
+
+  function alCambiarVisibilidad() {
+    if (document.hidden) {
+      detenerReloj();
+    } else {
+      actualizarHora();
+      iniciarReloj();
+    }
+  }
 
   onMount(() => {
-    const interval = setInterval(() => { time = new Date(); }, 1000);
-    return () => clearInterval(interval);
+    iniciarReloj();
+    document.addEventListener('visibilitychange', alCambiarVisibilidad);
+    return () => {
+      detenerReloj();
+      document.removeEventListener('visibilitychange', alCambiarVisibilidad);
+    };
   });
 
   const timeString = $derived(time.toLocaleTimeString('es-VE', {

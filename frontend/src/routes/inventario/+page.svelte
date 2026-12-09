@@ -54,6 +54,7 @@
 
     async function refrescar() {
         cargando = true;
+        error = '';
         try {
             productos = await fetchProductos();
         } catch (e: any) {
@@ -109,7 +110,7 @@
 {:else if error}
     <div class="text-center p-8 bg-hotel-error/5 border border-hotel-error/20 rounded-2xl">
         <p class="text-hotel-error-light font-bold uppercase tracking-widest text-xs mb-4">{error}</p>
-        <Button variant="gold" size="md" onclick={() => window.location.reload()}>Reintentar</Button>
+        <Button variant="gold" size="md" onclick={() => refrescar()}>Reintentar</Button>
     </div>
 {:else}
     <div class="space-y-6">

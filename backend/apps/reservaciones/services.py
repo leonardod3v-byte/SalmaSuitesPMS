@@ -163,7 +163,7 @@ def crear_reservacion(
         monto_abonado = Decimal('0.00')
 
     try:
-        titular = Huesped.objects.get(pk=id_huesped_titular)
+        titular = Huesped.objects.select_related('ocupacion').get(pk=id_huesped_titular)
     except Huesped.DoesNotExist:
         raise ValidationError('Huésped titular no encontrado.')
     from apps.huespedes.services import validar_disponibilidad_huesped
@@ -262,9 +262,19 @@ def crear_reservacion(
         id_huesped=titular,
         rol='Titular',
     )
-    # Insertar acompañantes (ya deduplicados)
+    # Insertar acompañantes (ya deduplicados). Una sola lectura para todos
+    # (antes se hacía un get() por acompañante) y se reutilizan las instancias.
+    acompanantes_obj = {
+        h.pk: h
+        for h in Huesped.objects.filter(pk__in=acompanantes_normalizados)
+    }
     for acomp_id in acompanantes_normalizados:
-        acomp = Huesped.objects.get(pk=acomp_id)
+        acomp = acompanantes_obj.get(acomp_id)
+        if acomp is None:
+            # Mismo resultado que el get() anterior si el id no existe.
+            raise Huesped.DoesNotExist(
+                f'Huesped matching query does not exist (pk={acomp_id}).'
+            )
         ReservacionHuespedes.objects.create(
             id_reservacion=reserva,
             id_huesped=acomp,
@@ -333,7 +343,12 @@ def realizar_checkin(reserva_id, usuario, acompanantes_extra=None):
     parcial.
     """
     try:
-        reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)
+        reserva = (
+            Reservacion.objects
+            .select_related('id_huesped_titular__ocupacion')
+            .select_for_update(of=('self',))
+            .get(pk=reserva_id)
+        )
     except Reservacion.DoesNotExist:
         raise ValidationError('Reservación no encontrada.')
 
@@ -405,7 +420,12 @@ def realizar_checkin(reserva_id, usuario, acompanantes_extra=None):
 @transaction.atomic
 def realizar_checkout(reserva_id, usuario):
     try:
-        reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)
+        reserva = (
+            Reservacion.objects
+            .select_related('id_huesped_titular__ocupacion')
+            .select_for_update(of=('self',))
+            .get(pk=reserva_id)
+        )
     except Reservacion.DoesNotExist:
         raise ValidationError('Reservación no encontrada.')
 

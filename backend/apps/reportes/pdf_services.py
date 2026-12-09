@@ -399,11 +399,13 @@ def generar_registro_reservaciones_semanal(fecha_referencia=None):
     from apps.configuracion.models import Ocupacion
 
     habitaciones = Habitacion.objects.all().order_by('piso', 'numero')
+    # La tabla lee la ocupación del titular en cada celda: se trae en el join
+    # para no lanzar una consulta por reserva.
     reservas = Reservacion.objects.filter(
         estado__in=['Confirmada', 'EnCurso', 'Finalizada'],
         fecha_entrada__lt=domingo + timedelta(days=1),
         fecha_salida__gt=lunes
-    ).select_related('id_huesped_titular', 'id_habitacion')
+    ).select_related('id_huesped_titular__ocupacion', 'id_habitacion')
 
     mapa = {}
     for r in reservas:

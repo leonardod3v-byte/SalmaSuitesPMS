@@ -166,7 +166,9 @@ def resumen_checkout(request, pk):
 def consumos_reservacion(request, pk):
     reserva = get_object_or_404(Reservacion, pk=pk)
     if request.method == 'GET':
-        consumos = reserva.consumos.all()
+        # ConsumoSerializer lee producto.nombre y producto.precio_venta:
+        # se resuelven en la misma consulta en lugar de una por consumo.
+        consumos = reserva.consumos.select_related('producto').all()
         serializer = ConsumoSerializer(consumos, many=True)
         return Response(serializer.data)
     elif request.method == 'POST':

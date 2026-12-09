@@ -12,18 +12,24 @@
     let cargando = $state(true);
     let error = $state('');
 
-    onMount(async () => {
+    async function cargarMovimientos() {
+        cargando = true;
+        error = '';
+        try {
+            movimientos = await fetchMovimientos();
+        } catch (e: any) {
+            error = e.message || 'Error al cargar movimientos';
+        } finally {
+            cargando = false;
+        }
+    }
+
+    onMount(() => {
         if (!auth.isAdmin) {
             goto('/inventario', { replaceState: true });
             return;
         }
-        try {
-            movimientos = await fetchMovimientos();
-        } catch (e: any) {
-            error = e.message;
-        } finally {
-            cargando = false;
-        }
+        cargarMovimientos();
     });
 
     const tipoBadge: Record<string, string> = {
@@ -46,7 +52,7 @@
 {:else if error}
     <div class="text-center p-8 bg-hotel-error/5 border border-hotel-error/20 rounded-2xl">
         <p class="text-hotel-error-light font-bold uppercase tracking-widest text-xs mb-4">{error}</p>
-        <Button variant="gold" size="sm" onclick={() => window.location.reload()}>Reintentar</Button>
+        <Button variant="gold" size="sm" onclick={() => cargarMovimientos()}>Reintentar</Button>
     </div>
 {:else}
     <div class="bg-hotel-surface rounded-2xl border border-hotel-border shadow-hotel-sm overflow-hidden">

@@ -81,7 +81,7 @@ def lista_huespedes(request):
 @api_view(['GET', 'PUT', 'PATCH'])
 @permission_classes([IsAuthenticated])
 def detalle_huesped(request, pk):
-    huesped = get_object_or_404(Huesped, pk=pk)
+    huesped = get_object_or_404(Huesped.objects.select_related('ocupacion'), pk=pk)
 
     if request.method == 'GET':
         serializer = HuespedSerializer(huesped)

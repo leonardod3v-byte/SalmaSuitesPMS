@@ -67,8 +67,8 @@
             : habitacionesDisponibles
     );
 
-    let fechaEntrada = $state(new Date().toISOString().split('T')[0]);
-    let fechaSalida = $state(new Date(Date.now() + 86400000).toISOString().split('T')[0]);
+    let fechaEntrada = $state(fechaLocalISO());
+    let fechaSalida = $state(fechaLocalISO(1));
 
     let modalidadPago = $state<'Contado' | 'Abono' | 'Crédito'>('Contado');
     let metodoPago = $state<'Efectivo' | 'Tarjeta' | 'PagoMovil'>('Efectivo');
@@ -80,12 +80,32 @@
 
     let noches = $derived(Math.max(0, (new Date(fechaSalida).getTime() - new Date(fechaEntrada).getTime()) / 86400000));
     let bloqueadoPorCaja = $derived(cajaCerrada && modalidadPago !== 'Crédito');
-    let precioBase = $derived(
-        (esEmpresa && habitacionSeleccionada?.precio_empresa)
+    // Solo se usa la tarifa de empresa si realmente hay una empresa
+    // seleccionada (el backend aplica precio_empresa únicamente con id_empresa).
+    let tarifaEmpresa = $derived(
+        esEmpresa && empresaSeleccionada && habitacionSeleccionada?.precio_empresa
             ? parseFloat(habitacionSeleccionada.precio_empresa)
+            : 0
+    );
+    let precioBase = $derived(
+        tarifaEmpresa > 0
+            ? tarifaEmpresa
             : parseFloat(habitacionSeleccionada?.precio_por_noche || '0')
     );
     let totalHabitacion = $derived(noches * precioBase);
+    // Montos que el backend registrará al crear la reserva (misma regla).
+    let abonoAplicado = $derived(
+        modalidadPago === 'Abono'
+            ? Math.min(Math.max(Number(montoAbonado) || 0, 0), totalHabitacion)
+            : 0
+    );
+    let pagoInicial = $derived(
+        modalidadPago === 'Contado' ? totalHabitacion : abonoAplicado
+    );
+    let saldoEstimado = $derived(Math.max(0, totalHabitacion - pagoInicial));
+    let textoBoton = $derived(
+        paso === 5 ? 'Revisar y confirmar' : paso === 6 ? 'Confirmar Reservación' : 'Siguiente'
+    );
 
     async function buscarHuespedes() {
         if (busquedaHuesped.length < 2) { huespedes = []; mostrarDropdownTitular = false; return; }
@@ -136,8 +156,9 @@
         } catch { }
     }
 
-    function fechaLocalISO(): string {
+    function fechaLocalISO(dias = 0): string {
         const hoy = new Date();
+        hoy.setDate(hoy.getDate() + dias);
         const offset = hoy.getTimezoneOffset();
         return new Date(hoy.getTime() - offset * 60000).toISOString().split('T')[0];
     }
@@ -180,10 +201,15 @@
         }
         if (paso === 3 && !habitacionSeleccionada) { error = 'Selecciona una habitación.'; return; }
         if (paso === 4 && noches <= 0) { error = 'La fecha de salida debe ser posterior a la de entrada.'; return; }
+        if (paso === 5 && modalidadPago === 'Abono') {
+            if (!montoAbonado || montoAbonado <= 0) { error = 'Indica el monto a abonar.'; return; }
+            if (montoAbonado > totalHabitacion) { error = 'El abono no puede superar el total de la habitación.'; return; }
+        }
         paso++;
     }
 
     async function confirmarReserva() {
+        if (loading) return;
         if (bloqueadoPorCaja) {
             error = 'La caja de hoy ya está cerrada. No se puede registrar el pago inicial; use Crédito o regístrelo en otra jornada.';
             return;
@@ -215,7 +241,7 @@
     }
 </script>
 
-<form onsubmit={(e) => { e.preventDefault(); paso < 5 ? siguientePaso() : confirmarReserva(); }} class="space-y-6">
+<form onsubmit={(e) => { e.preventDefault(); paso < 6 ? siguientePaso() : confirmarReserva(); }} class="space-y-6">
     {#if error}
         <div class="flex items-center gap-2 p-3 rounded-xl bg-hotel-error/10 border border-hotel-error/20 text-hotel-error-light text-sm">
             <Icon name="alert" class="w-4 h-4 shrink-0" />
@@ -224,7 +250,7 @@
     {/if}
 
     <div class="flex gap-2">
-        {#each [1, 2, 3, 4, 5] as p}
+        {#each [1, 2, 3, 4, 5, 6] as p}
             <div class="flex-1 h-1 rounded-full transition-all {p <= paso ? 'bg-hotel-gold' : 'bg-hotel-border'}"></div>
         {/each}
     </div>
@@ -368,7 +394,7 @@
                             <p class="font-bold text-sm text-hotel-text-primary">#{h.numero}</p>
                             <p class="text-[10px] text-hotel-text-tertiary">{h.categoria_tipo || 'Sin categoría'}</p>
 
-                            {#if esEmpresa && h.precio_empresa}
+                            {#if esEmpresa && empresaSeleccionada && h.precio_empresa && parseFloat(h.precio_empresa) > 0}
                                 <p class="text-[10px] text-hotel-success-light font-bold mt-1">${h.precio_empresa}/noche (Empresa)</p>
                             {:else}
                                 <p class="text-[10px] text-hotel-gold font-bold mt-1">${h.precio_por_noche}/noche</p>
@@ -388,8 +414,8 @@
         <div class="p-5 rounded-2xl bg-hotel-bg/40 border border-hotel-border space-y-4">
             <p class="text-[10px] font-black uppercase tracking-wider text-hotel-gold">Paso 4 — Fechas</p>
             <div class="grid grid-cols-2 gap-4">
-                <DatePicker label="Entrada" bind:value={fechaEntrada} />
-                <DatePicker label="Salida" bind:value={fechaSalida} />
+                <DatePicker label="Entrada" bind:value={fechaEntrada} min={fechaLocalISO()} />
+                <DatePicker label="Salida" bind:value={fechaSalida} min={fechaEntrada || fechaLocalISO()} />
             </div>
             <div class="flex justify-between items-center p-3 rounded-xl bg-hotel-gold/5 border border-hotel-gold/20 mt-4">
                 <div>
@@ -434,12 +460,110 @@
         </div>
     {/if}
 
+    <!-- PASO 6 -->
+    {#if paso === 6}
+        <div class="p-5 rounded-2xl bg-hotel-bg/40 border border-hotel-gold/30 space-y-5">
+            <div>
+                <p class="text-[10px] font-black uppercase tracking-wider text-hotel-gold">Paso 6 — Revisar y confirmar</p>
+                <p class="text-xs text-hotel-text-tertiary mt-1">Aún no se ha creado la reserva. Verifica los datos y confirma.</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="p-3 rounded-xl bg-hotel-surface border border-hotel-border">
+                    <p class="text-[10px] uppercase tracking-wider text-hotel-text-tertiary mb-1">Titular</p>
+                    <p class="text-sm font-bold text-hotel-text-primary">
+                        {titularSeleccionado?.nombres} {titularSeleccionado?.apellidos}
+                    </p>
+                    <p class="text-[10px] text-hotel-text-tertiary">
+                        {titularSeleccionado?.tipo_documento}-{titularSeleccionado?.numero_documento}
+                    </p>
+                    <p class="text-[11px] text-hotel-text-secondary mt-1">
+                        {totalPersonas} {(totalPersonas === 1 ? 'persona' : 'personas')}
+                        {#if acompanantes.length > 0} · {acompanantes.length} acompañante(s){/if}
+                    </p>
+                </div>
+
+                <div class="p-3 rounded-xl bg-hotel-surface border border-hotel-border">
+                    <p class="text-[10px] uppercase tracking-wider text-hotel-text-tertiary mb-1">Habitación</p>
+                    <p class="text-sm font-bold text-hotel-text-primary">#{habitacionSeleccionada?.numero}</p>
+                    <p class="text-[10px] text-hotel-text-tertiary">
+                        {habitacionSeleccionada?.categoria_tipo || 'Sin categoría'} · Cap. {habitacionSeleccionada?.capacidad_maxima} pers.
+                    </p>
+                </div>
+
+                <div class="p-3 rounded-xl bg-hotel-surface border border-hotel-border">
+                    <p class="text-[10px] uppercase tracking-wider text-hotel-text-tertiary mb-1">Estancia</p>
+                    <p class="text-sm text-hotel-text-primary">
+                        <span class="font-semibold">{fechaEntrada}</span> → <span class="font-semibold">{fechaSalida}</span>
+                    </p>
+                    <p class="text-[11px] text-hotel-text-secondary">{noches} {(noches === 1 ? 'noche' : 'noches')}</p>
+                </div>
+
+                <div class="p-3 rounded-xl bg-hotel-surface border border-hotel-border">
+                    <p class="text-[10px] uppercase tracking-wider text-hotel-text-tertiary mb-1">Titularidad / Modalidad</p>
+                    <p class="text-sm font-bold text-hotel-text-primary">
+                        {esEmpresa && empresaSeleccionada ? empresaSeleccionada.nombre : 'Persona natural'}
+                    </p>
+                    <p class="text-[11px] text-hotel-text-secondary">
+                        {modalidadPago}{#if modalidadPago !== 'Crédito'} · {metodoPago}{/if}
+                        {#if requiereFactura} · Factura legal{/if}
+                    </p>
+                    {#if esEmpresa && !empresaSeleccionada}
+                        <p class="text-[10px] text-hotel-warning-light mt-1">Sin empresa seleccionada: se registrará como persona natural.</p>
+                    {/if}
+                </div>
+            </div>
+
+            <div class="rounded-xl border border-hotel-border overflow-hidden">
+                <div class="px-4 py-2 bg-hotel-surface border-b border-hotel-border/50">
+                    <p class="text-[10px] uppercase tracking-wider text-hotel-text-tertiary">Desglose</p>
+                </div>
+                <div class="p-4 space-y-2 text-sm">
+                    <div class="flex justify-between text-hotel-text-secondary">
+                        <span>Tarifa por noche{tarifaEmpresa > 0 ? ' (empresa)' : ''}</span>
+                        <span class="text-hotel-text-primary">${precioBase.toFixed(2)}</span>
+                    </div>
+                    <div class="flex justify-between text-hotel-text-secondary">
+                        <span>Noches</span>
+                        <span class="text-hotel-text-primary">{noches}</span>
+                    </div>
+                    <div class="flex justify-between pt-2 border-t border-hotel-border/50">
+                        <span class="font-semibold text-hotel-text-primary">Total habitación</span>
+                        <span class="font-bold text-hotel-gold">${totalHabitacion.toFixed(2)}</span>
+                    </div>
+                    <div class="flex justify-between text-hotel-text-secondary">
+                        <span>
+                            {modalidadPago === 'Contado' ? 'Pago total' : modalidadPago === 'Abono' ? 'Abono inicial' : 'Cargo a crédito'}
+                        </span>
+                        <span class="text-hotel-text-primary">${pagoInicial.toFixed(2)}</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="font-semibold text-hotel-text-primary">Saldo estimado</span>
+                        <span class="font-bold {saldoEstimado > 0 ? 'text-hotel-error-light' : 'text-hotel-success-light'}">
+                            ${saldoEstimado.toFixed(2)}
+                        </span>
+                    </div>
+                    {#if numeroReferencia}
+                        <p class="text-[11px] text-hotel-text-tertiary pt-1">Nº referencia: {numeroReferencia}</p>
+                    {/if}
+                </div>
+            </div>
+
+            {#if bloqueadoPorCaja}
+                <div class="flex items-center gap-2 p-3 rounded-xl bg-hotel-error/10 border border-hotel-error/20 text-hotel-error-light text-sm font-bold">
+                    <Icon name="alert" class="w-4 h-4 shrink-0" />
+                    La caja de hoy ya está cerrada. No se puede registrar el pago inicial.
+                </div>
+            {/if}
+        </div>
+    {/if}
+
     <div class="flex gap-3 pt-4 border-t border-hotel-border/50">
         {#if paso > 1}
             <Button type="button" variant="ghost" onclick={() => paso--}>Anterior</Button>
         {/if}
-        <Button type="submit" variant="gold" loading={loading} disabled={paso === 5 && bloqueadoPorCaja} fullWidth>
-            {paso < 5 ? 'Siguiente' : 'Confirmar Reservación'}
+        <Button type="submit" variant="gold" loading={loading} disabled={(paso === 5 || paso === 6) && bloqueadoPorCaja} fullWidth>
+            {textoBoton}
         </Button>
         <Button type="button" variant="ghost" onclick={onclose}>Cancelar</Button>
     </div>

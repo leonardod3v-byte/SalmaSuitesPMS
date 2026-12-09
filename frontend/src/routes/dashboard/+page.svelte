@@ -1,6 +1,5 @@
 <script lang="ts">
     import { onMount, onDestroy } from 'svelte';
-    import { goto, afterNavigate } from '$app/navigation';  // 👈 NUEVO: afterNavigate
     import { apiFetch } from '$lib/services/api';
     import WelcomeBanner from '$components/dashboard/WelcomeBanner.svelte';
     import KPICard from '$components/dashboard/KPICard.svelte';
@@ -18,9 +17,11 @@
     let proximosCheckouts = $state<any>(null);
     let cargando = $state(true);
     let error = $state('');
-    let pollingInterval: ReturnType<typeof setInterval>;
+    let pollingInterval: ReturnType<typeof setInterval> | undefined;
 
     async function cargarDatos() {
+        cargando = true;
+        error = '';
         try {
             const [k, o, a, h, p] = await Promise.all([
                 apiFetch<any>('/dashboard/kpis/'),
@@ -62,25 +63,44 @@
         } catch { }
     }
 
+    async function refrescarActividades() {
+        try {
+            actividades = await apiFetch<any[]>('/bitacora/actividades/?limit=20');
+        } catch { }
+    }
+
+    function detenerPolling() {
+        if (pollingInterval !== undefined) {
+            clearInterval(pollingInterval);
+            pollingInterval = undefined;
+        }
+    }
+
+    function iniciarPolling() {
+        detenerPolling();
+        // No mantener tráfico en segundo plano con la pestaña oculta.
+        if (document.hidden) return;
+        pollingInterval = setInterval(refrescarActividades, 60_000);
+    }
+
+    function alCambiarVisibilidad() {
+        if (document.hidden) {
+            detenerPolling();
+        } else {
+            refrescarActividades();
+            iniciarPolling();
+        }
+    }
+
     onMount(() => {
         cargarDatos();
-
-        pollingInterval = setInterval(async () => {
-            try {
-                const a = await apiFetch<any[]>('/bitacora/actividades/?limit=20');
-                actividades = a;
-            } catch { }
-        }, 60_000);
+        iniciarPolling();
+        document.addEventListener('visibilitychange', alCambiarVisibilidad);
     });
 
     onDestroy(() => {
-        if (pollingInterval) clearInterval(pollingInterval);
-    });
-
-    afterNavigate(({ to }) => {
-        if (to?.url.pathname === '/dashboard') {
-            refrescarSoloKPIs();
-        }
+        detenerPolling();
+        document.removeEventListener('visibilitychange', alCambiarVisibilidad);
     });
 </script>
 
@@ -94,7 +114,7 @@
     <div class="flex items-center justify-center h-[60vh]">
         <div class="text-center p-8 bg-hotel-error/5 border border-hotel-error/20 rounded-2xl">
             <p class="text-hotel-error-light font-bold uppercase tracking-widest text-xs mb-4">{error}</p>
-            <Button variant="gold" size="sm" onclick={() => window.location.reload()}>Reintentar</Button>
+            <Button variant="gold" size="sm" onclick={() => cargarDatos()}>Reintentar</Button>
         </div>
     </div>
 {:else}

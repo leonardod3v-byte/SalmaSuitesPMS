@@ -6,6 +6,7 @@
     import PageHeader from '$components/ui/PageHeader.svelte';
     import Button from '$components/ui/Button.svelte';
     import Modal from '$components/ui/Modal.svelte';
+    import Textarea from '$components/ui/Textarea.svelte';
     import Loading from '$components/ui/Loading.svelte';
     import Icon from '$components/ui/Icons.svelte';
     import CheckInForm from '$components/reservaciones/CheckInForm.svelte';
@@ -30,6 +31,12 @@
     let mostrarCheckout = $state(false);
     let mostrarConsumo = $state(false);
     let mostrarPago = $state(false);
+    let mostrarCancelar = $state(false);
+
+    let motivoCancelacion = $state('');
+    let actaCancelacion = $state('');
+    let cancelando = $state(false);
+    let errorCancelacion = $state('');
 
     let saldoPendiente = $derived(parseFloat(reservacion?.saldo_pendiente || '0'));
     let acompanantes = $derived(reservacion?.acompanantes || []);
@@ -72,15 +79,31 @@
         await cargarDatos(reservacion.id);
     }
 
-    async function cancelar() {
-        const motivo = prompt('Motivo de cancelación:');
-        if (!motivo) return;
+    function abrirCancelar() {
+        motivoCancelacion = '';
+        actaCancelacion = '';
+        errorCancelacion = '';
+        mostrarCancelar = true;
+    }
+
+    async function ejecutarCancelacion() {
+        if (!reservacion || cancelando) return;
+        const motivo = motivoCancelacion.trim();
+        if (!motivo) {
+            errorCancelacion = 'Indica el motivo de la cancelación.';
+            return;
+        }
+        cancelando = true;
+        errorCancelacion = '';
         try {
-            await cancelarReservacion(reservacion!.id, motivo);
+            await cancelarReservacion(reservacion.id, motivo, actaCancelacion.trim() || undefined);
             toast.success('Reserva cancelada.');
-            goto('/reservaciones', { invalidateAll: true });
+            mostrarCancelar = false;
+            await goto('/reservaciones', { invalidateAll: true });
         } catch (e: any) {
-            toast.error(e.message);
+            errorCancelacion = e.message || 'No se pudo cancelar la reserva.';
+        } finally {
+            cancelando = false;
         }
     }
 
@@ -132,7 +155,7 @@
                         <Icon name="checkIn" class="w-4 h-4" /> Check-in
                     </span>
                 </Button>
-                <Button variant="danger" size="md" onclick={cancelar}>
+                <Button variant="danger" size="md" onclick={abrirCancelar}>
                     <span class="flex items-center gap-1.5">
                         <Icon name="close" class="w-4 h-4" /> Cancelar
                     </span>
@@ -412,5 +435,99 @@
 {#if mostrarPago && reservacion}
     <Modal title="Registrar Pago" onclose={() => { mostrarPago = false; refrescar(); }}>
         <PagoRegistro reservaId={reservacion.id} onclose={() => { mostrarPago = false; refrescar(); }} />
+    </Modal>
+{/if}
+
+{#if mostrarCancelar && reservacion}
+    <Modal
+        title="Cancelar reserva #{reservacion.id}"
+        subtitle="Esta acción no se puede deshacer"
+        maxWidth="max-w-lg"
+        onclose={() => { if (!cancelando) mostrarCancelar = false; }}
+    >
+        <div class="space-y-5">
+            {#if errorCancelacion}
+                <div class="flex items-center gap-2 p-3 rounded-xl bg-hotel-error/10 border border-hotel-error/20 text-hotel-error-light text-sm">
+                    <Icon name="alert" class="w-4 h-4 shrink-0" />
+                    {errorCancelacion}
+                </div>
+            {/if}
+
+            <!-- Resumen de lo que se cancela -->
+            <div class="p-4 rounded-2xl bg-hotel-surface border border-hotel-border space-y-2 text-sm">
+                <div class="flex justify-between gap-3">
+                    <span class="text-hotel-text-tertiary">Huésped</span>
+                    <span class="font-semibold text-hotel-text-primary text-right">{reservacion.huesped_nombre}</span>
+                </div>
+                <div class="flex justify-between gap-3">
+                    <span class="text-hotel-text-tertiary">Habitación</span>
+                    <span class="font-semibold text-hotel-text-primary">#{reservacion.habitacion_numero}</span>
+                </div>
+                <div class="flex justify-between gap-3">
+                    <span class="text-hotel-text-tertiary">Estancia</span>
+                    <span class="text-hotel-text-primary text-right">{reservacion.fecha_entrada} → {reservacion.fecha_salida}</span>
+                </div>
+                <div class="flex justify-between gap-3 pt-2 border-t border-hotel-border/50">
+                    <span class="text-hotel-text-tertiary">Total</span>
+                    <span class="text-hotel-text-primary">${reservacion.monto_total_final}</span>
+                </div>
+                <div class="flex justify-between gap-3">
+                    <span class="text-hotel-text-tertiary">Pagado</span>
+                    <span class="text-hotel-success-light">${reservacion.monto_pagado}</span>
+                </div>
+                <div class="flex justify-between gap-3">
+                    <span class="text-hotel-text-tertiary">Saldo pendiente</span>
+                    <span class="font-semibold {saldoPendiente > 0 ? 'text-hotel-error-light' : 'text-hotel-success-light'}">
+                        ${reservacion.saldo_pendiente}
+                    </span>
+                </div>
+            </div>
+
+            <div class="p-4 rounded-xl bg-hotel-error/10 border border-hotel-error/20 space-y-2">
+                <p class="text-xs font-bold uppercase tracking-wider text-hotel-error-light">Ten en cuenta</p>
+                <ul class="text-xs text-hotel-text-secondary space-y-1 list-disc list-inside">
+                    <li>La reserva pasará a estado <span class="font-semibold text-hotel-text-primary">Cancelada</span>.</li>
+                    {#if reservacion.estado === 'EnCurso'}
+                        <li>La habitación quedará en <span class="font-semibold text-hotel-text-primary">Limpieza</span> al liberarse.</li>
+                    {/if}
+                    {#if parseFloat(reservacion.monto_pagado) > 0}
+                        <li>Hay <span class="font-semibold text-hotel-text-primary">${reservacion.monto_pagado}</span> pagados: el sistema no genera reembolsos automáticos, gestiónalo con el huésped.</li>
+                    {:else}
+                        <li>No hay pagos registrados para esta reserva.</li>
+                    {/if}
+                    <li>El motivo y el acta quedarán guardados en la reserva.</li>
+                </ul>
+            </div>
+
+            <Textarea
+                label="Motivo de cancelación"
+                bind:value={motivoCancelacion}
+                placeholder="Ej: cambio de planes del huésped, error de reserva..."
+                rows={3}
+                required
+            />
+
+            <Textarea
+                label="Acta / observaciones (opcional)"
+                bind:value={actaCancelacion}
+                placeholder="Detalles adicionales, acuerdos con el huésped..."
+                rows={2}
+            />
+
+            <div class="flex flex-col sm:flex-row gap-3 pt-2">
+                <Button
+                    type="button"
+                    variant="danger"
+                    loading={cancelando}
+                    onclick={ejecutarCancelacion}
+                    fullWidth
+                >
+                    Confirmar cancelación
+                </Button>
+                <Button type="button" variant="ghost" disabled={cancelando} onclick={() => mostrarCancelar = false}>
+                    Volver
+                </Button>
+            </div>
+        </div>
     </Modal>
 {/if}
