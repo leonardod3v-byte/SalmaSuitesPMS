@@ -9,8 +9,10 @@ from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, PageBreak
 )
 from django.conf import settings
+from django.utils import timezone
 from decimal import Decimal
 from django.db.models import Sum
+from xml.sax.saxutils import escape
 import os
 
 
@@ -18,6 +20,18 @@ import os
 HOTEL_NOMBRE = "Hotel Salma Suites VIP, C.A."
 HOTEL_RIF = "J-400896975"
 HOTEL_RTN = "12220"
+
+
+def _escape_texto(valor, defecto='—'):
+    """Convierte un valor dinámico en texto seguro para un Paragraph de ReportLab.
+
+    ``Paragraph`` interpreta el contenido como mini-HTML: un ``<``, ``&`` o ``>``
+    sin escapar rompe el parseo y lanza una excepción. Todo dato proveniente de
+    la base de datos debe pasar por aquí.
+    """
+    if valor is None or valor == '':
+        return defecto
+    return escape(str(valor))
 
 
 def _get_logo_path():
@@ -98,7 +112,11 @@ def generar_hoja_huesped(reserva):
     salida = reserva.fecha_salida
     precio_noche = reserva.id_habitacion.precio_por_noche
     titular = reserva.id_huesped_titular
-    acompanantes = reserva.huespedes_secundarios.filter(rol='Acompañante').select_related('id_huesped')
+    acompanantes = list(
+        reserva.huespedes_secundarios.filter(rol='Acompañante').select_related('id_huesped')
+    )
+    # Una sola query: se reutiliza la lista para la tabla y los totales.
+    consumos = list(reserva.consumos.select_related('producto').order_by('fecha_hora'))
 
     header_table, _ = _construir_encabezado(
         "TARJETA UNIFICADA DE REGISTRO DE HUÉSPEDES",
@@ -121,14 +139,14 @@ def generar_hoja_huesped(reserva):
             Paragraph('<b>Medio de Transporte</b><br/><i>Transportation</i>', style_small),
         ],
         [
-            Paragraph(reserva.id_habitacion.numero, style_normal),
-            Paragraph(reserva.id_habitacion.categoria_tipo, style_normal),
+            Paragraph(_escape_texto(reserva.id_habitacion.numero), style_normal),
+            Paragraph(_escape_texto(reserva.id_habitacion.categoria_tipo), style_normal),
             Paragraph(entrada.strftime('%d/%m/%Y'), style_normal),
             Paragraph(salida.strftime('%d/%m/%Y'), style_normal),
-            Paragraph(str(1 + acompanantes.count()), style_normal),
+            Paragraph(str(1 + len(acompanantes)), style_normal),
             Paragraph(f"${precio_noche}", style_normal),
-            Paragraph(reserva.modalidad_pago, style_normal),
-            Paragraph(getattr(titular, 'medio_transporte', None) or "Propio / Own", style_normal),
+            Paragraph(_escape_texto(reserva.modalidad_pago), style_normal),
+            Paragraph(_escape_texto(getattr(titular, 'medio_transporte', None) or "Propio / Own"), style_normal),
         ]
     ]
 
@@ -145,7 +163,11 @@ def generar_hoja_huesped(reserva):
 
     # DATOS PERSONALES DEL TITULAR
     def linea_datos(label_es, label_en, valor):
-        return Paragraph(f"<b>{label_es}</b> <i>{label_en}</i>: <u>&nbsp;&nbsp;{valor}&nbsp;&nbsp;</u>", style_normal)
+        valor_seguro = _escape_texto(valor)
+        return Paragraph(
+            f"<b>{label_es}</b> <i>{label_en}</i>: <u>&nbsp;&nbsp;{valor_seguro}&nbsp;&nbsp;</u>",
+            style_normal,
+        )
 
     datos_personales = [
         [linea_datos("Nombre Completo /", "Full Name", f"{titular.nombres} {titular.apellidos}"),
@@ -195,7 +217,7 @@ def generar_hoja_huesped(reserva):
     elements.append(Spacer(1, 4 * mm))
 
     # ACOMPAÑANTES
-    if acompanantes.exists():
+    if acompanantes:
         elements.append(Paragraph("<b>ACOMPAÑANTES / GRUPO ADICIONAL</b>", style_small_bold))
         elements.append(Spacer(1, 1 * mm))
 
@@ -212,16 +234,16 @@ def generar_hoja_huesped(reserva):
         for acomp in acompanantes:
             h = acomp.id_huesped
             acomp_data.append([
-                Paragraph(f"{h.nombres}", style_normal),
-                Paragraph(f"{h.apellidos}", style_normal),
-                Paragraph(f"{h.tipo_documento}-{h.numero_documento}", style_normal),
-                Paragraph(f"{h.nacionalidad or '—'}", style_normal),
-                Paragraph(f"{h.edad or '—'}", style_normal),
-                Paragraph(f"{h.direccion or '—'}", style_normal),
+                Paragraph(_escape_texto(h.nombres), style_normal),
+                Paragraph(_escape_texto(h.apellidos), style_normal),
+                Paragraph(_escape_texto(f"{h.tipo_documento}-{h.numero_documento}"), style_normal),
+                Paragraph(_escape_texto(h.nacionalidad), style_normal),
+                Paragraph(_escape_texto(h.edad), style_normal),
+                Paragraph(_escape_texto(h.direccion), style_normal),
                 Paragraph("", style_normal),
             ])
 
-        for _ in range(max(0, 3 - acompanantes.count())):
+        for _ in range(max(0, 3 - len(acompanantes))):
             acomp_data.append([Paragraph("", style_normal)] * 7)
 
         tabla_acomp = Table(acomp_data, colWidths=[
@@ -238,6 +260,111 @@ def generar_hoja_huesped(reserva):
         ]))
         elements.append(tabla_acomp)
         elements.append(Spacer(1, 4 * mm))
+
+    # CONSUMOS DE LA RESERVA
+    elements.append(Paragraph("<b>CONSUMOS DE LA RESERVA</b> / <i>ROOM CHARGES</i>", style_small_bold))
+    elements.append(Spacer(1, 1 * mm))
+
+    style_small_right = ParagraphStyle(
+        'SmallRight', parent=styles['Normal'], fontSize=6, leading=8, alignment=TA_RIGHT
+    )
+
+    total_consumos = sum((Decimal(c.total) for c in consumos), Decimal('0.00'))
+    if not consumos and reserva.monto_total_consumos:
+        # Reserva antigua sin detalle de líneas: se usa el total consolidado.
+        total_consumos = Decimal(reserva.monto_total_consumos)
+
+    consumos_data = [[
+        Paragraph('<b>Fecha/Hora</b>', style_small),
+        Paragraph('<b>Tipo</b>', style_small),
+        Paragraph('<b>Descripción</b>', style_small),
+        Paragraph('<b>Cant.</b>', style_small_right),
+        Paragraph('<b>P. Unitario</b>', style_small_right),
+        Paragraph('<b>Total</b>', style_small_right),
+    ]]
+
+    for consumo in consumos:
+        fecha_hora = consumo.fecha_hora
+        if timezone.is_aware(fecha_hora):
+            fecha_hora = timezone.localtime(fecha_hora)
+        consumos_data.append([
+            Paragraph(fecha_hora.strftime('%d/%m/%Y %H:%M'), style_small),
+            Paragraph(_escape_texto(consumo.tipo_consumo), style_small),
+            Paragraph(_escape_texto(consumo.descripcion), style_small),
+            Paragraph(f"{Decimal(consumo.cantidad):,.2f}", style_small_right),
+            Paragraph(f"${Decimal(consumo.precio_unitario):,.2f}", style_small_right),
+            Paragraph(f"${Decimal(consumo.total):,.2f}", style_small_right),
+        ])
+
+    if not consumos:
+        consumos_data.append([
+            Paragraph("Sin consumos registrados / No charges", style_small),
+            Paragraph("", style_small),
+            Paragraph("", style_small),
+            Paragraph("", style_small_right),
+            Paragraph("", style_small_right),
+            Paragraph("$0.00", style_small_right),
+        ])
+
+    consumos_data.append([
+        Paragraph('<b>TOTAL CONSUMOS / TOTAL CHARGES</b>', style_small_bold),
+        Paragraph("", style_small),
+        Paragraph("", style_small),
+        Paragraph("", style_small_right),
+        Paragraph("", style_small_right),
+        Paragraph(f'<b>${total_consumos:,.2f}</b>', style_small_right),
+    ])
+
+    tabla_consumos = Table(
+        consumos_data,
+        colWidths=[
+            ancho_util * 0.14, ancho_util * 0.10, ancho_util * 0.38,
+            ancho_util * 0.08, ancho_util * 0.14, ancho_util * 0.16,
+        ],
+        repeatRows=1,
+    )
+    tabla_consumos.setStyle(TableStyle([
+        ('GRID', (0, 0), (-1, -1), 0.3, colors.black),
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f0f0f0')),
+        ('SPAN', (0, -1), (4, -1)),
+        ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#f0f0f0')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ('TOPPADDING', (0, 0), (-1, -1), 2),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+    ]))
+    elements.append(tabla_consumos)
+    elements.append(Spacer(1, 2 * mm))
+
+    # RESUMEN ECONÓMICO (coherente con las líneas de consumo)
+    total_habitacion = Decimal(reserva.total_habitacion or 0)
+    total_general = total_habitacion + total_consumos
+    total_pagado = Decimal(reserva.monto_pagado or 0)
+    saldo = total_general - total_pagado
+
+    resumen_data = [[
+        Paragraph('<b>Total habitación /</b> <i>Room total</i>', style_small),
+        Paragraph(f'${total_habitacion:,.2f}', style_small_right),
+        Paragraph('<b>Total general /</b> <i>Grand total</i>', style_small),
+        Paragraph(f'${total_general:,.2f}', style_small_right),
+        Paragraph('<b>Pagado /</b> <i>Paid</i>', style_small),
+        Paragraph(f'${total_pagado:,.2f}', style_small_right),
+        Paragraph('<b>Saldo /</b> <i>Balance</i>', style_small),
+        Paragraph(f'${saldo:,.2f}', style_small_right),
+    ]]
+    tabla_resumen = Table(resumen_data, colWidths=[ancho_util * 0.125] * 8)
+    tabla_resumen.setStyle(TableStyle([
+        ('BOX', (0, 0), (-1, -1), 0.3, colors.black),
+        ('INNERGRID', (0, 0), (-1, -1), 0.3, colors.lightgrey),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ('TOPPADDING', (0, 0), (-1, -1), 2),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+    ]))
+    elements.append(tabla_resumen)
+    elements.append(Spacer(1, 3 * mm))
 
     # TEXTO LEGAL
     texto_legal = (
