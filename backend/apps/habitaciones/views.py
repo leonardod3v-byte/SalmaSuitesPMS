@@ -14,6 +14,7 @@ from apps.cache_utils import (
     KEY_HABITACIONES_DISPONIBLES,
     TTL_CATALOGOS,
 )
+from apps.utils import mensaje_error_validacion
 
 from . import services
 from .models import Habitacion
@@ -103,8 +104,10 @@ def cambiar_estado_habitacion(request, pk):
     except ValueError as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     except ValidationError as exc:
-        mensaje = exc.messages[0] if getattr(exc, 'messages', None) else str(exc)
-        return Response({'error': mensaje}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {'error': mensaje_error_validacion(exc)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     return Response(HabitacionSerializer(habitacion).data)
 

@@ -1,18 +1,44 @@
-from django.contrib import admin
-from django.urls import path, include
+import logging
+
 from django.conf import settings
 from django.conf.urls.static import static
-from django.http import JsonResponse
+from django.contrib import admin
 from django.contrib.auth import get_user_model
+from django.http import HttpResponseNotFound, HttpResponseServerError, JsonResponse
+from django.urls import include, path
+
+logger = logging.getLogger(__name__)
+
 
 def health_check(request):
+    """Comprobación pública de salud: no expone detalles internos.
+
+    Cualquier error de conexión/consulta se registra en el log del servidor y
+    el cliente solo recibe un estado genérico.
+    """
     try:
-        # Consulta ligera a Supabase usando el modelo de usuario activo
         User = get_user_model()
         User.objects.exists()
-        return JsonResponse({"status": "ok", "database": "connected"}, status=200)
-    except Exception as e:
-        return JsonResponse({"status": "error", "details": str(e)}, status=500)
+    except Exception:
+        logger.exception('Health check: fallo al consultar la base de datos')
+        return JsonResponse({'status': 'error'}, status=500)
+
+    return JsonResponse({'status': 'ok'}, status=200)
+
+
+def handler404(request, exception):
+    """Errores de ruta sin incluir la excepción original en la respuesta."""
+    if request.path.startswith('/api/'):
+        return JsonResponse({'detail': 'Recurso no encontrado.'}, status=404)
+    return HttpResponseNotFound('Recurso no encontrado.')
+
+
+def handler500(request):
+    """Error interno genérico; el detalle queda únicamente en los logs."""
+    logger.error('Error no controlado en %s %s', request.method, request.path)
+    if request.path.startswith('/api/'):
+        return JsonResponse({'detail': 'Error interno del servidor.'}, status=500)
+    return HttpResponseServerError('Error interno del servidor.')
 
 
 urlpatterns = [

@@ -40,6 +40,20 @@ if not SECRET_KEY:
             'Defínela en el entorno (nunca en el repositorio).'
         )
 
+# Además de exigirla, se rechazan los valores de ejemplo que suelen copiarse
+# desde .env.example: en producción serían una clave de firma pública.
+SECRET_KEY_PLACEHOLDERS = {
+    'tu-clave-secreta-aqui-minimo-50-caracteres',
+    'changeme',
+    'change-me',
+    'django-insecure-change-me',
+}
+if not DEBUG and SECRET_KEY.strip().lower() in SECRET_KEY_PLACEHOLDERS:
+    raise ImproperlyConfigured(
+        'SECRET_KEY parece un valor de ejemplo. Genera una clave única y privada '
+        'para producción.'
+    )
+
 # Sin comodines: siempre una lista explícita de hosts.
 ALLOWED_HOSTS = [
     host.strip()
@@ -119,6 +133,13 @@ TEMPLATES = [
 # En producción DATABASE_URL es obligatoria: nunca caer a SQLite en silencio.
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 if DATABASE_URL:
+    # Un SQLite en producción vive en disco efímero: se perderían los datos
+    # en el siguiente despliegue, así que se rechaza explícitamente (P0-3).
+    if not DEBUG and DATABASE_URL.lower().startswith(('sqlite:', 'sqlite3:')):
+        raise ImproperlyConfigured(
+            'DATABASE_URL no puede apuntar a SQLite cuando DEBUG=False. '
+            'Usa PostgreSQL/Supabase para conservar los datos.'
+        )
     DATABASES = {
         'default': dj_database_url.parse(DATABASE_URL, conn_max_age=600),
     }

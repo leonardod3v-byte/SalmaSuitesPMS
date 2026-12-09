@@ -1,5 +1,21 @@
 import re
+
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
+
+
+def mensaje_error_validacion(exc, default: str = 'Datos inválidos.') -> str:
+    """Devuelve el mensaje de negocio de un ValidationError.
+
+    Evita reenviar al cliente ``str(exc)`` (que en Django incluye la
+    representación de la lista) y nunca expone detalles internos de errores
+    inesperados.
+    """
+    if isinstance(exc, DjangoValidationError):
+        mensajes = getattr(exc, 'messages', None)
+        if mensajes:
+            return mensajes[0]
+    return default
 
 
 # ─── Teléfono ────────────────────────────────────────────────────────────────

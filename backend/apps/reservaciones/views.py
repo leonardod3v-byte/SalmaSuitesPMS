@@ -6,6 +6,8 @@ from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError
 
+from apps.utils import mensaje_error_validacion
+
 from .models import Reservacion, Consumo, Pago, ReservacionHuespedes
 from .serializers import (
     CheckInSerializer,
@@ -69,7 +71,7 @@ def lista_reservaciones(request):
             )
             return Response(ReservacionSerializer(reserva).data, status=status.HTTP_201_CREATED)
         except ValidationError as e:
-            detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            detalle = mensaje_error_validacion(e)
             return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)
 
 
@@ -111,7 +113,7 @@ def checkin_reservacion(request, pk):
         )
         return Response(ReservacionSerializer(reserva).data)
     except ValidationError as e:
-        detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        detalle = mensaje_error_validacion(e)
         return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)
 
 
@@ -122,7 +124,7 @@ def checkout_reservacion(request, pk):
         reserva = services.realizar_checkout(pk, request.user)
         return Response(ReservacionSerializer(reserva).data)
     except ValidationError as e:
-        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'error': mensaje_error_validacion(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 @api_view(['POST'])
@@ -134,7 +136,7 @@ def cancelar_reservacion(request, pk):
         reserva = services.cancelar_reservacion(pk, motivo, acta, request.user)
         return Response(ReservacionSerializer(reserva).data)
     except ValidationError as e:
-        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'error': mensaje_error_validacion(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 @api_view(['POST'])
@@ -146,7 +148,7 @@ def noshow_reservacion(request, pk):
         reserva = services.marcar_noshow(pk, motivo, acta, request.user)
         return Response(ReservacionSerializer(reserva).data)
     except ValidationError as e:
-        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'error': mensaje_error_validacion(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
 @api_view(['GET'])
@@ -190,7 +192,7 @@ def consumos_reservacion(request, pk):
             )
             return Response(ConsumoSerializer(consumo).data, status=status.HTTP_201_CREATED)
         except ValidationError as e:
-            detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            detalle = mensaje_error_validacion(e)
             return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)
 
 
@@ -218,7 +220,7 @@ def pagos_reservacion(request, pk):
             )
             return Response(PagoSerializer(pago).data, status=status.HTTP_201_CREATED)
         except ValidationError as e:
-            detalle = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            detalle = mensaje_error_validacion(e)
             return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)
 
 

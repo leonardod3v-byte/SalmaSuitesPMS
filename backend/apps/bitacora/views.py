@@ -7,6 +7,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
+from apps.utils import mensaje_error_validacion
+
 from .serializers import ActividadLogSerializer, CierreCajaSerializer
 from . import services
 
@@ -42,7 +44,7 @@ def cierres_caja(request):
             cierre = services.realizar_cierre_caja(fecha, request.user)
             return Response(CierreCajaSerializer(cierre).data, status=status.HTTP_201_CREATED)
         except ValidationError as e:
-            return Response({'error': e.messages[0] if e.messages else str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': mensaje_error_validacion(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
