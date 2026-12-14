@@ -20,8 +20,31 @@
     let loading = $state(false);
     let productos = $state<Producto[]>([]);
     let productoId = $state<number | null>(null);
+    let productoIdTexto = $state('');
     let cantidad = $state(1);
     let filtroCategoria = $state('');
+    let errorMsg = $state('');
+
+    type TipoConsumo = 'Restaurante' | 'Minibar' | 'Lavandería' | 'Llamadas' | 'Otro';
+
+    // Las categorías de inventario no coinciden con `Consumo.TIPO_CONSUMO`:
+    // el backend solo acepta los tipos de consumo, no la categoría del producto.
+    const TIPO_CONSUMO_POR_CATEGORIA: Record<string, TipoConsumo> = {
+        comida: 'Restaurante',
+        bebida: 'Minibar',
+        snack: 'Minibar',
+        lavanderia: 'Lavandería',
+        llamadas: 'Llamadas',
+        otro: 'Otro',
+    };
+
+    function normalizarCategoria(categoria?: string): string {
+        return (categoria ?? '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .trim()
+            .toLowerCase();
+    }
 
     // Categorías disponibles
     const categorias = [
@@ -38,15 +61,27 @@
         productos.find(p => p.id === productoId) || null
     );
 
-    let tipoConsumo = $derived(productoSeleccionado?.categoria || 'Otro');
+    let tipoConsumo = $derived(
+        TIPO_CONSUMO_POR_CATEGORIA[normalizarCategoria(productoSeleccionado?.categoria)] ?? 'Otro'
+    );
     let precioUnitario = $derived(productoSeleccionado ? parseFloat(productoSeleccionado.precio_venta) : 0);
     let total = $derived(cantidad * precioUnitario);
 
-    // Filtrar productos por categoría
+    function stockSuficiente(producto: Producto, cant: number): boolean {
+        if (!producto.maneja_stock) return true;
+        return cant <= Number(producto.stock_actual);
+    }
+
+    // Filtrar productos por categoría y descartar agotados (los que manejan stock).
     let productosFiltrados = $derived(
-        filtroCategoria
-            ? productos.filter(p => p.categoria === filtroCategoria && p.activo !== false)
-            : productos.filter(p => p.activo !== false)
+        productos.filter(p => {
+            if (p.activo === false) return false;
+            if (filtroCategoria && normalizarCategoria(p.categoria) !== normalizarCategoria(filtroCategoria)) {
+                return false;
+            }
+            if (p.maneja_stock && Number(p.stock_actual) <= 0) return false;
+            return true;
+        })
     );
 
     let opcionesProductos = $derived([
@@ -66,27 +101,48 @@
     onMount(async () => {
         try {
             productos = await fetchProductos();
-        } catch { }
+        } catch (e: any) {
+            errorMsg = e?.message || 'No se pudieron cargar los productos.';
+        }
     });
 
     function seleccionarProducto(value: string) {
         productoId = Number(value) || null;
         cantidad = 1;
+        errorMsg = '';
     }
 
     // Resetear producto si cambia la categoría
     function cambiarCategoria() {
         productoId = null;
+        productoIdTexto = '';
         cantidad = 1;
+        errorMsg = '';
     }
 
     async function guardar() {
-        if (!productoId) {
-            toast.error('Selecciona un producto o servicio.');
+        errorMsg = '';
+
+        if (!productoSeleccionado) {
+            errorMsg = 'Selecciona un producto o servicio.';
             return;
         }
-        if (cantidad <= 0) {
-            toast.error('La cantidad debe ser mayor a 0.');
+
+        const cant = Number(cantidad);
+
+        if (!Number.isFinite(cant) || cant <= 0) {
+            errorMsg = 'La cantidad debe ser mayor a 0.';
+            return;
+        }
+
+        // El backend acepta como máximo 2 decimales en la cantidad.
+        if (Math.abs(cant * 100 - Math.round(cant * 100)) > 1e-9) {
+            errorMsg = 'La cantidad admite como máximo 2 decimales.';
+            return;
+        }
+
+        if (!stockSuficiente(productoSeleccionado, cant)) {
+            errorMsg = `Stock insuficiente para ${productoSeleccionado.nombre}. Disponible: ${productoSeleccionado.stock_actual} ${productoSeleccionado.unidad}.`;
             return;
         }
 
@@ -94,15 +150,17 @@
         try {
             await agregarConsumo(reservaId, {
                 tipo_consumo: tipoConsumo,
-                descripcion: productoSeleccionado!.nombre,
-                cantidad,
+                descripcion: productoSeleccionado.nombre,
+                cantidad: cant,
                 precio_unitario: precioUnitario,
-                producto_id: productoId,
+                producto_id: productoSeleccionado.id,
             });
             toast.success('Consumo registrado correctamente.');
             onclose();
         } catch (e: any) {
-            toast.error(e.message || 'Error al registrar consumo.');
+            // El backend devuelve el motivo real (stock, estado de la reserva,
+            // campos inválidos); mostrarlo dentro del modal y no solo en un toast.
+            errorMsg = e.message || 'Error al registrar consumo.';
         } finally {
             loading = false;
         }
@@ -127,7 +185,7 @@
                 <Select
                     label="Producto / Servicio"
                     options={opcionesProductos}
-                    value={String(productoId || '')}
+                    bind:value={productoIdTexto}
                     onchange={(e: any) => seleccionarProducto(e.target.value)}
                 />
             </div>
@@ -173,6 +231,16 @@
                 <span class="text-sm font-medium text-hotel-text-secondary">Total a cargar</span>
                 <span class="text-xl font-bold text-hotel-gold">${total.toFixed(2)}</span>
             </div>
+        </div>
+    {/if}
+
+    {#if errorMsg}
+        <div
+            class="p-3 rounded-xl bg-hotel-error/10 border border-hotel-error/30 text-hotel-error-light text-xs font-semibold flex items-start gap-2"
+            role="alert"
+        >
+            <Icon name="alert" class="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
         </div>
     {/if}
 

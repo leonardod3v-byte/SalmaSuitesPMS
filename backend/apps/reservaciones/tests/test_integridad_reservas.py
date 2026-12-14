@@ -512,6 +512,38 @@ class PagosConsumosTests(BaseIntegridadReservasTests):
 
         self.assertFalse(InventarioMovimiento.objects.exists())
 
+    def test_api_consumo_valido_con_producto_descuenta_stock(self):
+        reserva = self._crear_reserva(inicio=self.hoy)
+        producto = Producto.objects.create(
+            nombre='Agua',
+            categoria='Bebida',
+            precio_venta=Decimal('10.00'),
+            stock_actual=Decimal('5.00'),
+            stock_minimo=Decimal('1.00'),
+            unidad='unidad',
+            maneja_stock=True,
+        )
+        url = reverse('consumos_reservacion', args=[reserva.id])
+
+        respuesta = self.cliente.post(
+            url,
+            {
+                'tipo_consumo': 'Minibar',
+                'descripcion': producto.nombre,
+                'cantidad': '2.00',
+                'precio_unitario': '10.00',
+                'producto_id': producto.id,
+            },
+            format='json',
+        )
+
+        self.assertEqual(respuesta.status_code, 201, respuesta.data)
+        producto.refresh_from_db()
+        reserva.refresh_from_db()
+        self.assertEqual(producto.stock_actual, Decimal('3.00'))
+        self.assertEqual(respuesta.data['total'], '20.00')
+        self.assertEqual(reserva.monto_total_consumos, Decimal('20.00'))
+
     def test_api_consumo_invalido_devuelve_400(self):
         reserva = self._crear_reserva(inicio=self.hoy)
         url = reverse('consumos_reservacion', args=[reserva.id])
