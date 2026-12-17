@@ -14,6 +14,11 @@
     autocomplete = undefined,
     id = getUniqueId(),
     oninput = undefined,
+    readonly = false,
+    min = undefined,
+    max = undefined,
+    step = undefined,
+    class: className = '',
   }: {
     type?: string;
     value?: string | number;
@@ -24,6 +29,11 @@
     autocomplete?: HTMLInputAttributes['autocomplete'];
     id?: string;
     oninput?: (e: Event) => void;
+    readonly?: boolean;
+    min?: HTMLInputAttributes['min'];
+    max?: HTMLInputAttributes['max'];
+    step?: HTMLInputAttributes['step'];
+    class?: string;
   } = $props();
 
   let numericValue = $state(value);
@@ -60,6 +70,10 @@
         {placeholder}
         {required}
         {autocomplete}
+        {readonly}
+        {min}
+        {max}
+        {step}
         bind:value={numericValue}
         oninput={handleInput}
         class="
@@ -69,6 +83,7 @@
           {error
             ? 'border-hotel-error focus:ring-4 focus:ring-hotel-error/15'
             : 'border-hotel-border focus:border-hotel-gold focus:ring-4 focus:ring-hotel-gold/10 hover:border-hotel-gold-dark'}
+          {className}
         "
       />
     {:else}
@@ -78,6 +93,7 @@
         {placeholder}
         {required}
         {autocomplete}
+        {readonly}
         bind:value
         oninput={handleInput}
         class="
@@ -87,6 +103,7 @@
           {error
             ? 'border-hotel-error focus:ring-4 focus:ring-hotel-error/15'
             : 'border-hotel-border focus:border-hotel-gold focus:ring-4 focus:ring-hotel-gold/10 hover:border-hotel-gold-dark'}
+          {className}
         "
       />
     {/if}

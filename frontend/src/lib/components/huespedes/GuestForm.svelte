@@ -9,6 +9,7 @@
     import VIPToggle from './VIPToggle.svelte';
     import { createHuesped, updateHuesped, fetchHuesped } from '$lib/services/huespedes';
     import { fetchOcupaciones, type Ocupacion } from '$lib/services/ocupaciones';
+    import type { HuespedCreate } from '$lib/types/huesped';
 
     let {
         id = null,
@@ -34,7 +35,7 @@
     let telefono = $state('');
     let email = $state('');
     let direccion = $state('');
-    let ocupacion_id = $state<number | ''>('');
+    let ocupacion_id = $state('');
     let alergias = $state('');
     let medio_transporte = $state('');
     let categoria = $state('Estándar');
@@ -93,7 +94,7 @@
                 telefono = data.telefono;
                 email = data.email;
                 direccion = data.direccion || '';
-                ocupacion_id = data.ocupacion || '';
+                ocupacion_id = data.ocupacion != null ? String(data.ocupacion) : '';
                 alergias = data.alergias || '';
                 medio_transporte = data.medio_transporte || '';
                 categoria = data.categoria;
@@ -113,16 +114,16 @@
             return;
         }
         loading = true;
-        const payload = {
+        const payload: HuespedCreate = {
             tipo_documento, numero_documento, nombres, apellidos, fecha_nacimiento,
             edad: edad || calcularEdad(fecha_nacimiento), nacionalidad, estado_civil,
-            telefono, email, direccion, ocupacion: ocupacion_id || null, alergias,
+            telefono, email, direccion, ocupacion: ocupacion_id ? Number(ocupacion_id) : null, alergias,
             medio_transporte: medio_transporte || null,
             categoria, credito_autorizado, limite_credito: limite_credito || null,
         };
         try {
             if (id) { await updateHuesped(id, payload); toast.success('Huésped actualizado.'); }
-            else { await createHuesped(payload as any); toast.success('Huésped registrado.'); }
+            else { await createHuesped(payload); toast.success('Huésped registrado.'); }
             onclose();
             setTimeout(() => goto('/huespedes', { invalidateAll: true }), 800);
         } catch (e: any) {

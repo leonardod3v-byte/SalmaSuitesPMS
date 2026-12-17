@@ -5,7 +5,7 @@
     import DatePicker from '$components/ui/DatePicker.svelte';
     import Button from '$components/ui/Button.svelte';
     import { createHuesped } from '$lib/services/huespedes';
-    import type { Huesped } from '$lib/types/huesped';
+    import type { Huesped, HuespedCreate } from '$lib/types/huesped';
     import type { Ocupacion } from '$lib/services/ocupaciones';
 
     let {
@@ -31,7 +31,7 @@
     let telefono = $state('');
     let email = $state('');
     let direccion = $state('');
-    let ocupacion_id = $state<number | ''>('');
+    let ocupacion_id = $state('');
     let alergias = $state('');
     let medio_transporte = $state('');
 
@@ -70,7 +70,7 @@
         }
         loading = true;
         try {
-            const payload = {
+            const payload: HuespedCreate = {
                 tipo_documento,
                 numero_documento,
                 nombres,
@@ -81,13 +81,13 @@
                 telefono,
                 email,
                 direccion,
-                ocupacion: ocupacion_id || null,
+                ocupacion: ocupacion_id ? Number(ocupacion_id) : null,
                 alergias,
                 medio_transporte: medio_transporte || null,
                 categoria: 'Estándar',
                 credito_autorizado: false,
             };
-            const nuevo = await createHuesped(payload as any);
+            const nuevo = await createHuesped(payload);
             oncreado(nuevo);
         } catch (e: any) {
             error = e.message || 'Error al crear huésped';

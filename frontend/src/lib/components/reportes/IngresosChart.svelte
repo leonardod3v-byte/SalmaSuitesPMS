@@ -4,6 +4,7 @@
     import Select from '$components/ui/Select.svelte';
     import Button from '$components/ui/Button.svelte';
     import Icon from '$components/ui/Icons.svelte';
+    import type { Chart as ChartInstance } from 'chart.js';
     import { fetchIngresos } from '$lib/services/reportes';
     import type { IngresoPeriodo } from '$lib/types/reporte';
 
@@ -12,8 +13,8 @@
     let metodo = $state('');
     let datos = $state<IngresoPeriodo[]>([]);
     let cargando = $state(false);
-    let canvas: HTMLCanvasElement;
-    let chart: any = null;
+    let canvas: HTMLCanvasElement | undefined = $state();
+    let chart: ChartInstance | null = null;
 
     const metodos = [
         { value: '', label: 'Todos los métodos' },
@@ -108,7 +109,10 @@
                         borderWidth: 1,
                         padding: 10,
                         callbacks: {
-                            label: (ctx) => ` ${ctx.dataset.label}: $${ctx.parsed.y.toFixed(2)}`
+                            label: (ctx) => {
+                                const valor = ctx.parsed.y ?? 0;
+                                return ` ${ctx.dataset.label}: $${valor.toFixed(2)}`;
+                            }
                         }
                     }
                 },
@@ -138,6 +142,7 @@
     onDestroy(() => {
         if (chart) {
             chart.destroy();
+            chart = null;
         }
     });
 </script>
@@ -214,7 +219,7 @@
     <!-- Gráfico -->
     <div class="bg-hotel-surface rounded-2xl border border-hotel-border shadow-hotel-sm p-6">
         <h3 class="font-display text-xl text-hotel-text-primary italic mb-6 flex items-center gap-2">
-            <Icon name="grafico" class="w-5 h-5 text-hotel-gold" />
+            <Icon name="reportes" class="w-5 h-5 text-hotel-gold" />
             Ingresos por Período
         </h3>
         {#if datos.length > 0}

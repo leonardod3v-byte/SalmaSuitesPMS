@@ -13,10 +13,18 @@
     }
 
     let { data }: Props = $props();
-    let canvas: HTMLCanvasElement;
+    let canvas: HTMLCanvasElement | undefined = $state();
     let chart: Chart | null = null;
 
     const hoyISO = new Date().toISOString().split('T')[0];
+
+    let rangoSemana = $derived.by(() => {
+        if (!data?.semana) return '';
+        const inicio = new Date(data.semana + 'T12:00:00');
+        const fin = new Date(inicio.getTime() + 6 * 86400000);
+        const formato: Intl.DateTimeFormatOptions = { day: '2-digit', month: 'short' };
+        return `${inicio.toLocaleDateString('es-VE', formato)} — ${fin.toLocaleDateString('es-VE', formato)}`;
+    });
 
     onMount(() => {
         if (!data?.dias?.length) return;
@@ -99,7 +107,7 @@
                     x: {
                         ticks: {
                             color: '#827066',
-                            font: { size: 10, weight: '600' },
+                            font: { size: 10, weight: 600 },
                             padding: 6,
                         },
                         grid: { display: false },
@@ -121,10 +129,11 @@
     <div class="flex justify-between items-start mb-6 shrink-0">
         <div>
             <h3 class="font-display text-xl text-hotel-text-primary italic flex items-center gap-2">Ocupación Semanal</h3>
-            <p class="text-[10px] uppercase tracking-[0.2em] text-hotel-text-tertiary mt-0.5">
-                {new Date(data.semana + 'T12:00:00').toLocaleDateString('es-VE', { day: '2-digit', month: 'short' })} —
-                {new Date(new Date(data.semana + 'T12:00:00').getTime() + 6 * 86400000).toLocaleDateString('es-VE', { day: '2-digit', month: 'short' })}
-            </p>
+            {#if rangoSemana}
+                <p class="text-[10px] uppercase tracking-[0.2em] text-hotel-text-tertiary mt-0.5">
+                    {rangoSemana}
+                </p>
+            {/if}
         </div>
         {#if data}
             <div class="flex items-baseline gap-1.5 px-2.5 py-1 rounded-md bg-hotel-gold/5 border border-hotel-gold/20">
@@ -136,6 +145,7 @@
     <div class="flex-1 min-h-0">
         {#if data?.dias?.length}
             <canvas bind:this={canvas}></canvas>
+
         {:else}
             <div class="flex items-center justify-center h-full text-hotel-text-tertiary text-xs">Sin datos disponibles</div>
         {/if}

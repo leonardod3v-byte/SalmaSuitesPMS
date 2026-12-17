@@ -43,7 +43,7 @@
 
     async function reactivar(u: Usuario) {
         try {
-            await updateUsuario(u.id, { is_active: true } as any);
+            await updateUsuario(u.id, { is_active: true });
             toast.success(`Usuario ${u.username} reactivado.`);
             onrefresh();
         } catch (e: any) {
@@ -110,15 +110,14 @@
 </div>
 
 {#if usuarioADesactivar}
-    <Modal onclose={() => usuarioADesactivar = null}>
+    <Modal title="Desactivar usuario" onclose={() => usuarioADesactivar = null}>
         <div class="p-6 space-y-5">
             <div class="flex items-start gap-4">
                 <div class="w-12 h-12 rounded-full bg-hotel-warning/10 flex items-center justify-center shrink-0">
                     <Icon name="alert" class="w-6 h-6 text-hotel-warning-light" />
                 </div>
                 <div class="flex-1">
-                    <h3 class="text-lg font-bold text-hotel-text-primary">Desactivar usuario</h3>
-                    <p class="text-sm text-hotel-text-secondary mt-1">
+                    <p class="text-sm text-hotel-text-secondary">
                         El usuario no podrá iniciar sesión, pero su historial se conservará y podrás reactivarlo después.
                     </p>
                 </div>

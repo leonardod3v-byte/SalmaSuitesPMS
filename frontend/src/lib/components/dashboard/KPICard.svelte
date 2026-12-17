@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from '../ui/Icons.svelte';
+  import Icon, { type IconName } from '../ui/Icons.svelte';
 
   let {
     title,
@@ -13,7 +13,7 @@
     title: string;
     value: string | number;
     subtitle?: string;
-    iconName: string;
+    iconName: IconName;
     trend?: string;
     trendUp?: boolean;
     color?: 'gold' | 'success' | 'error' | 'vip' | 'info';

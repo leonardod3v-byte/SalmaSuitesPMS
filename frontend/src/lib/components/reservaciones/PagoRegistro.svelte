@@ -167,6 +167,7 @@
                 bind:value={monto}
                 max={saldoPendiente > 0 ? saldoPendiente : 0}
                 min={0.01}
+                step="0.01"
             />
 
             {#if monto > saldoPendiente}

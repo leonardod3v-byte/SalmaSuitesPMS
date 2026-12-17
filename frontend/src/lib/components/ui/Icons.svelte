@@ -1,4 +1,4 @@
-<script module>
+<script module lang="ts">
   // ── Librería de iconos SVG del sistema ─────────────────────────────────────
   // Todos usan stroke="currentColor" para heredar el color del padre.
   // Los tamaños se aplican mediante la prop `class`.
@@ -124,6 +124,8 @@
     'circle-plus': `<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v8m-4-4h8"/></svg>`,
     'circle-minus': `<svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/></svg>`,
   };
+
+  export type IconName = keyof typeof icons;
 </script>
 
 <script lang="ts">

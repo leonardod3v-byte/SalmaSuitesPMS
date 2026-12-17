@@ -1,6 +1,8 @@
 import { apiFetch } from './api';
 import type { Ocupacion } from '$lib/types/configuracion';
 
+export type { Ocupacion };
+
 export function fetchOcupaciones(): Promise<Ocupacion[]> {
     return apiFetch<Ocupacion[]>('/configuracion/ocupaciones/');
 }

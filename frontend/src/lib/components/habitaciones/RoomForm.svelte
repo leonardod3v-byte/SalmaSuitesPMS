@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from 'svelte';
+    import { onMount, onDestroy } from 'svelte';
     import { goto } from '$app/navigation';
     import { toast } from '$lib/stores/toast';
     import InputHotel from '$components/ui/Input.svelte';
@@ -32,6 +32,7 @@
     let imagenFile = $state<File | null>(null);
     let imagenPreview = $state<string | null>(null);
     let imagenActual = $state<string | null>(null);
+    let fileInput: HTMLInputElement | undefined = $state();
 
     const tiposHabitacion = [
         { value: 'Uni-Familiar', label: 'Uni-Familiar' },
@@ -152,12 +153,31 @@
         }
     }
 
+    function revocarPreview() {
+        if (imagenPreview) {
+            URL.revokeObjectURL(imagenPreview);
+            imagenPreview = null;
+        }
+    }
+
+    onDestroy(revocarPreview);
+
     function handleImagen(e: Event) {
         const input = e.target as HTMLInputElement;
-        if (input.files && input.files[0]) {
-            imagenFile = input.files[0];
-            imagenPreview = URL.createObjectURL(imagenFile);
+        const file = input.files?.[0] ?? null;
+        revocarPreview();
+        if (file) {
+            imagenFile = file;
+            imagenPreview = URL.createObjectURL(file);
+        } else {
+            imagenFile = null;
         }
+    }
+
+    function limpiarSeleccion() {
+        revocarPreview();
+        imagenFile = null;
+        if (fileInput) fileInput.value = '';
     }
 </script>
 
@@ -196,6 +216,7 @@
             </div>
         {/if}
         <input
+            bind:this={fileInput}
             type="file"
             accept="image/*"
             onchange={handleImagen}
@@ -205,6 +226,17 @@
             <div class="space-y-2">
                 <p class="text-[10px] text-hotel-text-tertiary">Nueva imagen:</p>
                 <img src={imagenPreview} alt="Preview" class="w-full h-32 object-cover rounded-lg border border-hotel-border" />
+            </div>
+        {/if}
+        {#if imagenPreview || imagenFile}
+            <div class="flex justify-end">
+                <button
+                    type="button"
+                    onclick={limpiarSeleccion}
+                    class="text-[10px] font-bold uppercase tracking-wider text-hotel-error-light hover:text-hotel-error transition-colors"
+                >
+                    Quitar imagen
+                </button>
             </div>
         {/if}
     </div>

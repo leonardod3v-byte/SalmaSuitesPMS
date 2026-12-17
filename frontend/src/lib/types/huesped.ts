@@ -1,3 +1,5 @@
+import type { Ocupacion } from './configuracion';
+
 export interface Huesped {
     id: number;
     tipo_documento: 'V' | 'E' | 'J' | 'P';
@@ -10,8 +12,11 @@ export interface Huesped {
     estado_civil: string;
     telefono: string;
     email: string;
-    procedencia: string;
-    tipo_cliente_profesion: string;
+    direccion: string;
+    ocupacion: number | null;
+    ocupacion_detalle: Ocupacion | null;
+    alergias: string;
+    medio_transporte: string | null;
     categoria: 'VIP' | 'Estándar';
     credito_autorizado: boolean;
     limite_credito: number | null;
@@ -29,10 +34,12 @@ export interface HuespedCreate {
     estado_civil: string;
     telefono: string;
     email: string;
-    procedencia: string;
-    tipo_cliente_profesion: string;
+    direccion?: string;
+    ocupacion?: number | null;
+    alergias?: string;
+    medio_transporte?: string | null;
     categoria: string;
     credito_autorizado: boolean;
-    limite_credito: number | null;
-    observaciones: string;
+    limite_credito?: number | null;
+    observaciones?: string;
 }

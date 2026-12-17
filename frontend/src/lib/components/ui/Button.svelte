@@ -12,6 +12,7 @@
     variant = 'gold' as ButtonVariant,
     size = 'md' as ButtonSize,
     fullWidth = false,
+    title = undefined,
     onclick,
     children,
   }: {
@@ -21,6 +22,7 @@
     variant?: ButtonVariant;
     size?: ButtonSize;
     fullWidth?: boolean;
+    title?: string;
     onclick?: (e: MouseEvent) => void;
     children?: Snippet;
   } = $props();
@@ -57,6 +59,7 @@
 
 <button
   {type}
+  {title}
   disabled={disabled || loading}
   onclick={onclick}
   class={buttonClasses}
