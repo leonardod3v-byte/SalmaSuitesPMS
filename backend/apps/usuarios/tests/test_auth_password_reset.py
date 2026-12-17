@@ -2,6 +2,7 @@ import re
 from unittest.mock import patch
 
 from django.conf import settings
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -51,7 +52,7 @@ class LoginFlowTests(TestCase):
 
 
 class PasswordResetPersistenceTests(TestCase):
-    """P0-9/P0-10: reset persistido en BD y tolerante a emails duplicados."""
+    """P0-9/P0-10: reset persistido en BD y unicidad de email en la base."""
 
     def setUp(self):
         self.cliente = APIClient()
@@ -133,12 +134,21 @@ class PasswordResetPersistenceTests(TestCase):
         self.assertEqual(repetido.status_code, 400)
 
     @patch('apps.usuarios.views.send_mail')
-    def test_email_duplicado_no_provoca_500(self, mock_send_mail):
-        User.objects.create_user(
-            username='segundo',
-            password='secreto123',
-            email=self.email,
-            role='recepcionista',
+    def test_email_duplicado_rechazado_por_la_base(self, mock_send_mail):
+        # P0-10: el índice único (LOWER(email), sólo no vacíos) impide crear
+        # dos cuentas con el mismo correo aunque cambie el uso de mayúsculas.
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                User.objects.create_user(
+                    username='segundo',
+                    password='secreto123',
+                    email=self.email.upper(),
+                    role='recepcionista',
+                )
+
+        self.assertEqual(
+            User.objects.filter(email__iexact=self.email).count(),
+            1,
         )
 
         respuesta = self.cliente.post(
@@ -148,8 +158,8 @@ class PasswordResetPersistenceTests(TestCase):
         )
 
         self.assertEqual(respuesta.status_code, 200)
-        self.assertEqual(mock_send_mail.call_count, 2)
+        self.assertEqual(mock_send_mail.call_count, 1)
         self.assertEqual(
             PasswordResetToken.objects.filter(email__iexact=self.email).count(),
-            2,
+            1,
         )

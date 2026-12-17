@@ -11,7 +11,6 @@ from reportlab.platypus import (
 from django.conf import settings
 from django.utils import timezone
 from decimal import Decimal
-from django.db.models import Sum
 from xml.sax.saxutils import escape
 import os
 
@@ -516,13 +515,18 @@ def generar_registro_reservaciones_semanal(fecha_referencia=None):
 # --- CIERRE DE CAJA DIARIO ---
 def generar_cierre_caja_pdf(fecha):
     from apps.reservaciones.models import Pago
-    from apps.bitacora.models import CierreCaja
+    from apps.bitacora.caja import calcular_totales_pagos
 
-    pagos = Pago.objects.filter(fecha_hora__date=fecha).select_related('id_reservacion__id_huesped_titular').order_by('fecha_hora')
-    total_efectivo = pagos.filter(metodo_pago='Efectivo').aggregate(t=Sum('monto'))['t'] or Decimal('0.00')
-    total_tarjeta = pagos.filter(metodo_pago='Tarjeta').aggregate(t=Sum('monto'))['t'] or Decimal('0.00')
-    total_pago_movil = pagos.filter(metodo_pago='PagoMovil').aggregate(t=Sum('monto'))['t'] or Decimal('0.00')
-    total_general = total_efectivo + total_tarjeta + total_pago_movil
+    pagos = list(
+        Pago.objects.filter(fecha_hora__date=fecha)
+        .select_related('id_reservacion__id_huesped_titular')
+        .order_by('fecha_hora')
+    )
+    totales = calcular_totales_pagos(fecha)
+    total_efectivo = totales['total_efectivo']
+    total_tarjeta = totales['total_tarjeta']
+    total_pago_movil = totales['total_pago_movil']
+    total_general = totales['total_general']
 
     buffer = BytesIO()
     page_width, page_height = 210 * mm, 297 * mm
@@ -579,7 +583,7 @@ def generar_cierre_caja_pdf(fecha):
     elements.append(tabla_tarjetas)
     elements.append(Spacer(1, 4 * mm))
 
-    elements.append(Paragraph(f'<b>Cantidad de transacciones:</b> {pagos.count()}', style_bold))
+    elements.append(Paragraph(f'<b>Cantidad de transacciones:</b> {len(pagos)}', style_bold))
     elements.append(Spacer(1, 4 * mm))
 
     detalle_data = [[

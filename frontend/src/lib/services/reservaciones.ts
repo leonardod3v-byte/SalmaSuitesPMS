@@ -1,5 +1,12 @@
 import { apiFetch } from './api';
-import type { Reservacion, ReservaListItem, Consumo, Pago, ResumenCheckout } from '$lib/types/reservacion';
+import type {
+    Reservacion,
+    ReservaListItem,
+    Consumo,
+    Pago,
+    ResumenCheckout,
+    ResumenCancelacion,
+} from '$lib/types/reservacion';
 
 // Lista
 export function fetchReservaciones(params?: string): Promise<Reservacion[]> {
@@ -43,6 +50,10 @@ export function cancelarReservacion(id: number, motivo: string, acta?: string): 
     });
 }
 
+export function fetchResumenCancelacion(id: number): Promise<ResumenCancelacion> {
+    return apiFetch<ResumenCancelacion>(`/reservaciones/${id}/resumen-cancelacion/`);
+}
+
 export function marcarNoshow(id: number, motivo: string, acta?: string): Promise<Reservacion> {
     return apiFetch<Reservacion>(`/reservaciones/${id}/noshow/`, {
         method: 'POST',
@@ -71,9 +82,14 @@ export function fetchPagos(reservaId: number): Promise<Pago[]> {
     return apiFetch<Pago[]>(`/reservaciones/${reservaId}/pagos/`);
 }
 
-export function registrarPago(reservaId: number, data: any): Promise<Pago> {
+export function registrarPago(
+    reservaId: number,
+    data: any,
+    idempotencyKey?: string
+): Promise<Pago> {
     return apiFetch<Pago>(`/reservaciones/${reservaId}/pagos/`, {
         method: 'POST',
+        headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
         body: JSON.stringify(data),
     });
 }

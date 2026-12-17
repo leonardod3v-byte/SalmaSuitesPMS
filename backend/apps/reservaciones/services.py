@@ -1,7 +1,8 @@
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
 from apps.bitacora.caja import adquirir_lock_caja, normalizar_fecha, validar_caja_abierta
@@ -27,6 +28,120 @@ def _to_decimal_validado(value, nombre_campo: str) -> Decimal:
         raise ValidationError(f'{nombre_campo} debe ser un número válido.')
 
 
+IDEMPOTENCY_KEY_MAX_LENGTH = 64
+
+
+def _normalizar_idempotency_key(idempotency_key):
+    """Normaliza la clave del cliente. Vacía equivale a no usar idempotencia."""
+    if idempotency_key is None:
+        return None
+    clave = str(idempotency_key).strip()
+    if not clave:
+        return None
+    if len(clave) > IDEMPOTENCY_KEY_MAX_LENGTH:
+        raise ValidationError(
+            f'Idempotency-Key no puede superar {IDEMPOTENCY_KEY_MAX_LENGTH} caracteres.'
+        )
+    return clave
+
+
+def _buscar_pago_idempotente(reservacion_id, idempotency_key):
+    if not idempotency_key:
+        return None
+    return Pago.objects.filter(
+        id_reservacion_id=reservacion_id,
+        idempotency_key=idempotency_key,
+    ).first()
+
+
+def _replay_pago(pago, monto, metodo_pago, numero_referencia):
+    """Valida que el reintento sea idéntico y marca el pago como replay.
+
+    Un reintento con la misma clave pero distinto payload es un error del
+    cliente: no debe devolverse el pago anterior como si fuera el mismo.
+    """
+    if (
+        pago.monto != monto
+        or pago.metodo_pago != metodo_pago
+        or (pago.numero_referencia or '') != (numero_referencia or '')
+    ):
+        raise ValidationError(
+            'La clave de idempotencia ya fue utilizada con un pago diferente.'
+        )
+    pago.idempotent_replay = True
+    return pago
+
+
+def _fecha_local(valor=None):
+    """Convierte ``date``/``datetime`` a la fecha local del hotel."""
+    if valor is None:
+        return timezone.localdate()
+    if isinstance(valor, datetime):
+        if timezone.is_aware(valor):
+            return timezone.localtime(valor).date()
+        return valor.date()
+    return valor
+
+
+def _noches_disfrutadas(reserva, ahora=None) -> int:
+    """Noches efectivamente usadas desde el check-in, acotadas a la reserva.
+
+    Para una reserva ``Confirmada`` no hay check-in y devuelve 0: la estancia
+    completa es reembolsable. En ``EnCurso`` se cobran las noches transcurridas
+    desde la fecha real de check-in, sin superar ``numero_noches``.
+    """
+    if not reserva.fecha_checkin_real:
+        return 0
+
+    inicio = _fecha_local(reserva.fecha_checkin_real)
+    hoy = _fecha_local(ahora)
+    noches = max(0, (hoy - inicio).days)
+    return min(noches, reserva.numero_noches or 0)
+
+
+def calcular_resumen_cancelacion(reserva, ahora=None) -> dict:
+    """Calcula cargos, reembolso y saldo de una cancelación sin mutar nada.
+
+    Regla P0-8 (conservadora y explícita):
+
+    - Se cobran los **consumos ya servidos** (no son reembolsables).
+    - En ``EnCurso`` también se cobran las **noches disfrutadas** desde el
+      check-in real (la noche en curso se cuenta al día siguiente).
+    - ``reembolso = max(0, pagado - cargos)``.
+    - ``saldo = max(0, cargos - pagado)``.
+
+    El reembolso es un dato de la reserva, no un movimiento de caja: no crea
+    ni altera ``Pago`` y por tanto no descuadra ``calcular_totales_pagos``
+    (NH-2). Si el hotel decide devolver el dinero, esa salida debe registrarse
+    por el canal de caja correspondiente.
+    """
+    noches = _noches_disfrutadas(reserva, ahora)
+
+    precio = reserva.precio_noche_aplicado or Decimal('0.00')
+    if precio <= 0:
+        precio = reserva.id_habitacion.precio_por_noche
+
+    cargo_habitacion = (precio * noches).quantize(Decimal('0.01'))
+    total_consumos = (reserva.monto_total_consumos or Decimal('0.00')).quantize(
+        Decimal('0.01')
+    )
+    cargos_efectivos = cargo_habitacion + total_consumos
+    monto_pagado = (reserva.monto_pagado or Decimal('0.00')).quantize(Decimal('0.01'))
+
+    monto_reembolso = max(Decimal('0.00'), monto_pagado - cargos_efectivos)
+    saldo_pendiente = max(Decimal('0.00'), cargos_efectivos - monto_pagado)
+
+    return {
+        'noches_disfrutadas': noches,
+        'cargo_habitacion': cargo_habitacion,
+        'total_consumos': total_consumos,
+        'cargos_efectivos': cargos_efectivos,
+        'monto_pagado': monto_pagado,
+        'monto_reembolso': monto_reembolso,
+        'saldo_pendiente': saldo_pendiente,
+    }
+
+
 def _bloquear_habitacion(habitacion_id) -> Habitacion:
     """Relee la habitación bajo lock; base de la exclusión de solapamientos."""
     try:
@@ -42,12 +157,18 @@ def registrar_pago(
     numero_referencia='',
     usuario=None,
     fecha=None,
+    idempotency_key=None,
 ):
     """Crea un pago validando que la jornada no esté cerrada (NH-2).
 
     ``reservacion`` puede ser una instancia o un id. El advisory lock por
     fecha se toma dentro de la transacción para serializar este pago con un
     cierre de caja concurrente.
+
+    Si llega ``idempotency_key``, un reintento idéntico devuelve el pago ya
+    existente (P0-6) sin crear otro ni volver a tocar la caja. La comprobación
+    ocurre bajo el lock de caja, de modo que dos reintentos concurrentes no
+    pueden crear dos pagos.
     """
     monto = to_decimal(monto)
     if monto <= Decimal('0.00'):
@@ -55,17 +176,33 @@ def registrar_pago(
 
     fecha = normalizar_fecha(fecha)
     reservacion_id = getattr(reservacion, 'pk', reservacion)
+    idempotency_key = _normalizar_idempotency_key(idempotency_key)
 
     with transaction.atomic():
         adquirir_lock_caja(fecha)
+
+        existente = _buscar_pago_idempotente(reservacion_id, idempotency_key)
+        if existente is not None:
+            return _replay_pago(existente, monto, metodo_pago, numero_referencia)
+
         validar_caja_abierta(fecha)
-        return Pago.objects.create(
-            id_reservacion_id=reservacion_id,
-            monto=monto,
-            metodo_pago=metodo_pago,
-            numero_referencia=numero_referencia,
-            id_usuario=usuario,
-        )
+        try:
+            # Savepoint: un choque contra la restricción única de idempotencia
+            # no debe romper la transacción externa; se resuelve releyendo.
+            with transaction.atomic():
+                return Pago.objects.create(
+                    id_reservacion_id=reservacion_id,
+                    monto=monto,
+                    metodo_pago=metodo_pago,
+                    numero_referencia=numero_referencia,
+                    id_usuario=usuario,
+                    idempotency_key=idempotency_key,
+                )
+        except IntegrityError:
+            existente = _buscar_pago_idempotente(reservacion_id, idempotency_key)
+            if existente is None:
+                raise
+            return _replay_pago(existente, monto, metodo_pago, numero_referencia)
 
 
 def _calcular_totales(reservacion, calcular_consumos=False):
@@ -509,16 +646,32 @@ def agregar_consumo(
     return consumo
 
 
-def registrar_pago_extra(reserva_id, monto, metodo_pago, numero_referencia='', usuario=None):
+def registrar_pago_extra(
+    reserva_id,
+    monto,
+    metodo_pago,
+    numero_referencia='',
+    usuario=None,
+    idempotency_key=None,
+):
     monto = _to_decimal_validado(monto, 'El monto')
     if monto <= Decimal('0.00'):
         raise ValidationError('El monto debe ser mayor a 0.')
+
+    idempotency_key = _normalizar_idempotency_key(idempotency_key)
 
     with transaction.atomic():
         try:
             reserva = Reservacion.objects.select_for_update().get(pk=reserva_id)
         except Reservacion.DoesNotExist:
             raise ValidationError('Reservación no encontrada.')
+
+        # P0-6: el reintento se resuelve antes de validar saldo/estado. Si no,
+        # un reintento posterior al primer pago fallaría por "supera el saldo"
+        # en lugar de devolver el pago original.
+        existente = _buscar_pago_idempotente(reserva.id, idempotency_key)
+        if existente is not None:
+            return _replay_pago(existente, monto, metodo_pago, numero_referencia)
 
         if monto > reserva.saldo_pendiente:
             raise ValidationError(
@@ -539,7 +692,13 @@ def registrar_pago_extra(reserva_id, monto, metodo_pago, numero_referencia='', u
             metodo_pago,
             numero_referencia,
             usuario,
+            idempotency_key=idempotency_key,
         )
+        # Defensa extra: si otro reintento ganó la carrera dentro del lock de
+        # caja, no se vuelve a sumar el monto al saldo de la reserva.
+        if getattr(pago, 'idempotent_replay', False):
+            return pago
+
         reserva.monto_pagado = (reserva.monto_pagado or Decimal('0.00')) + monto
         reserva.saldo_pendiente = reserva.monto_total_final - reserva.monto_pagado
         reserva.save(update_fields=['monto_pagado', 'saldo_pendiente'])
@@ -563,10 +722,20 @@ def cancelar_reservacion(reserva_id, motivo, acta='', usuario=None):
     if estado_anterior not in ['Confirmada', 'EnCurso']:
         raise ValidationError('Solo se pueden cancelar reservas confirmadas o en curso.')
 
+    # P0-8: se calcula antes de cambiar el estado porque las noches disfrutadas
+    # dependen del check-in real y de la estancia en curso.
+    resumen = calcular_resumen_cancelacion(reserva)
+
     reserva.estado = 'Cancelada'
     reserva.motivo_cancelacion = motivo
     reserva.acta = acta
-    reserva.save(update_fields=['estado', 'motivo_cancelacion', 'acta'])
+    reserva.monto_total_final = resumen['cargos_efectivos']
+    reserva.saldo_pendiente = resumen['saldo_pendiente']
+    reserva.monto_reembolso = resumen['monto_reembolso']
+    reserva.save(update_fields=[
+        'estado', 'motivo_cancelacion', 'acta',
+        'monto_total_final', 'saldo_pendiente', 'monto_reembolso',
+    ])
 
     # P0-8: una reserva EnCurso bloquea la habitación como Ocupada. Al
     # cancelarla hay que liberarla pasando por la máquina de estados.
@@ -582,10 +751,29 @@ def cancelar_reservacion(reserva_id, motivo, acta='', usuario=None):
 
     registrar_actividad(
         'Cancelación',
-        f'Reserva #{reserva.id} cancelada: {motivo}',
+        (
+            f'Reserva #{reserva.id} cancelada: {motivo}. '
+            f'Cargos efectivos ${resumen["cargos_efectivos"]} '
+            f'(noches disfrutadas: {resumen["noches_disfrutadas"]}, '
+            f'consumos: ${resumen["total_consumos"]}); '
+            f'pagado ${resumen["monto_pagado"]}; '
+            f'reembolso ${resumen["monto_reembolso"]}; '
+            f'saldo ${resumen["saldo_pendiente"]}.'
+        ),
         usuario,
         f'Reserva-{reserva.id}',
     )
+    if resumen['monto_reembolso'] > Decimal('0.00'):
+        registrar_actividad(
+            'Reembolso',
+            (
+                f'Reembolso calculado de ${resumen["monto_reembolso"]} por '
+                f'cancelación de reserva #{reserva.id}. '
+                'No genera movimiento de caja automático.'
+            ),
+            usuario,
+            f'Reserva-{reserva.id}',
+        )
     return reserva
 
 

@@ -5,6 +5,7 @@
     import Select from '$components/ui/Select.svelte';
     import Button from '$components/ui/Button.svelte';
     import { registrarPago, fetchSaldo } from '$lib/services/reservaciones';
+    import { nuevoIdempotencyKey } from '$lib/services/api';
     import { fetchDiario } from '$lib/services/reportes';
     import type { ResumenCheckout } from '$lib/types/reservacion';
 
@@ -26,6 +27,10 @@
     let numeroReferencia = $state('');
 
     let saldoPendiente = $state(0);
+    // Se mantiene durante los reintentos del mismo cobro. Si el primer POST
+    // llegó al servidor pero la respuesta se perdió, el reintento devuelve el
+    // pago original en lugar de duplicarlo (P0-6).
+    let idempotencyKey = $state(nuevoIdempotencyKey());
 
     const metodos = [
         { value: 'Efectivo', label: 'Efectivo' },
@@ -83,11 +88,17 @@
 
         loading = true;
         try {
-            await registrarPago(reservaId, {
-                monto,
-                metodo_pago: metodoPago,
-                numero_referencia: numeroReferencia,
-            });
+            await registrarPago(
+                reservaId,
+                {
+                    monto,
+                    metodo_pago: metodoPago,
+                    numero_referencia: numeroReferencia,
+                },
+                idempotencyKey
+            );
+            // Nueva operación de pago para la próxima apertura del modal.
+            idempotencyKey = nuevoIdempotencyKey();
             toast.success('Pago registrado correctamente.');
             onclose();
         } catch (e: any) {

@@ -44,6 +44,8 @@ export interface Reservacion {
     monto_total_final: string;
     monto_pagado: string;
     saldo_pendiente: string;
+    /** Monto calculado a devolver al cancelar (P0-8). No es un movimiento de caja. */
+    monto_reembolso: string;
     fecha_checkin_real: string | null;
     fecha_checkout_real: string | null;
     // El serializer siempre los incluye (habitacion_numero viene de la FK
@@ -101,5 +103,16 @@ export interface ResumenCheckout {
     total_consumos: string;
     total_final: string;
     monto_pagado: string;
+    saldo_pendiente: string;
+}
+
+export interface ResumenCancelacion {
+    estado: 'Confirmada' | 'EnCurso';
+    noches_disfrutadas: number;
+    cargo_habitacion: string;
+    total_consumos: string;
+    cargos_efectivos: string;
+    monto_pagado: string;
+    monto_reembolso: string;
     saldo_pendiente: string;
 }

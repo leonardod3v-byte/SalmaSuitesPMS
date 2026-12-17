@@ -127,6 +127,30 @@ def checkout_reservacion(request, pk):
         return Response({'error': mensaje_error_validacion(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def resumen_cancelacion(request, pk):
+    """Previsualiza cargos, reembolso y saldo antes de cancelar (P0-8)."""
+    reserva = get_object_or_404(Reservacion, pk=pk)
+    if reserva.estado not in ('Confirmada', 'EnCurso'):
+        return Response(
+            {'error': 'Solo se pueden cancelar reservas confirmadas o en curso.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    resumen = services.calcular_resumen_cancelacion(reserva)
+    return Response({
+        'estado': reserva.estado,
+        'noches_disfrutadas': resumen['noches_disfrutadas'],
+        'cargo_habitacion': str(resumen['cargo_habitacion']),
+        'total_consumos': str(resumen['total_consumos']),
+        'cargos_efectivos': str(resumen['cargos_efectivos']),
+        'monto_pagado': str(resumen['monto_pagado']),
+        'monto_reembolso': str(resumen['monto_reembolso']),
+        'saldo_pendiente': str(resumen['saldo_pendiente']),
+    })
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def cancelar_reservacion(request, pk):
@@ -212,15 +236,29 @@ def pagos_reservacion(request, pk):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         datos = serializer.validated_data
+        # El header es el mecanismo estándar; el body queda como alternativa.
+        idempotency_key = (
+            request.headers.get('Idempotency-Key')
+            or datos.get('idempotency_key')
+            or None
+        )
         try:
             pago = services.registrar_pago_extra(
                 reserva_id=pk,
                 monto=datos['monto'],
                 metodo_pago=datos['metodo_pago'],
                 numero_referencia=datos.get('numero_referencia', ''),
-                usuario=request.user
+                usuario=request.user,
+                idempotency_key=idempotency_key,
             )
-            return Response(PagoSerializer(pago).data, status=status.HTTP_201_CREATED)
+            replay = getattr(pago, 'idempotent_replay', False)
+            respuesta = Response(
+                PagoSerializer(pago).data,
+                status=status.HTTP_200_OK if replay else status.HTTP_201_CREATED,
+            )
+            if replay:
+                respuesta['Idempotent-Replayed'] = 'true'
+            return respuesta
         except ValidationError as e:
             detalle = mensaje_error_validacion(e)
             return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)

@@ -6,6 +6,7 @@ cierre de caja lo usan como punto único de validación (NH-2).
 """
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import connection
@@ -33,6 +34,41 @@ def normalizar_fecha(fecha=None) -> date:
 def caja_cerrada(fecha=None) -> bool:
     """Indica si ya existe un cierre de caja para la fecha indicada."""
     return CierreCaja.objects.filter(fecha=normalizar_fecha(fecha)).exists()
+
+
+def calcular_totales_pagos(fecha=None) -> dict:
+    """Totales del día por método de pago en **una sola consulta**.
+
+    Se usa agregación condicional (``Sum(..., filter=Q(...))``) en lugar de
+    tres ``aggregate()`` separados por método. Los valores devueltos son
+    ``Decimal`` con dos decimales y ``total_general`` mantiene la suma exacta
+    usada históricamente por el cierre de caja y su PDF.
+
+    La importación de ``Pago`` es diferida para no crear un ciclo de imports:
+    ``apps.reservaciones`` importa este módulo.
+    """
+    from django.db.models import Q, Sum
+
+    from apps.reservaciones.models import Pago
+
+    fecha = normalizar_fecha(fecha)
+    totales = Pago.objects.filter(fecha_hora__date=fecha).aggregate(
+        total_efectivo=Sum('monto', filter=Q(metodo_pago='Efectivo')),
+        total_tarjeta=Sum('monto', filter=Q(metodo_pago='Tarjeta')),
+        total_pago_movil=Sum('monto', filter=Q(metodo_pago='PagoMovil')),
+    )
+
+    cero = Decimal('0.00')
+    total_efectivo = totales['total_efectivo'] or cero
+    total_tarjeta = totales['total_tarjeta'] or cero
+    total_pago_movil = totales['total_pago_movil'] or cero
+
+    return {
+        'total_efectivo': total_efectivo,
+        'total_tarjeta': total_tarjeta,
+        'total_pago_movil': total_pago_movil,
+        'total_general': total_efectivo + total_tarjeta + total_pago_movil,
+    }
 
 
 def validar_caja_abierta(fecha=None):

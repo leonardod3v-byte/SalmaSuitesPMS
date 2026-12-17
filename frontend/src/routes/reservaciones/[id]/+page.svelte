@@ -18,8 +18,14 @@
         fetchConsumos,
         fetchPagos,
         cancelarReservacion,
+        fetchResumenCancelacion,
     } from '$lib/services/reservaciones';
-    import type { Reservacion, Consumo, Pago } from '$lib/types/reservacion';
+    import type {
+        Reservacion,
+        Consumo,
+        Pago,
+        ResumenCancelacion,
+    } from '$lib/types/reservacion';
     import { abrirBlobEnPestana } from '$utils/blob';
 
     let reservacion = $state<Reservacion | null>(null);
@@ -38,6 +44,9 @@
     let actaCancelacion = $state('');
     let cancelando = $state(false);
     let errorCancelacion = $state('');
+    let resumenCancelacion = $state<ResumenCancelacion | null>(null);
+    let cargandoResumenCancelacion = $state(false);
+    let errorResumenCancelacion = $state('');
 
     let saldoPendiente = $derived(parseFloat(reservacion?.saldo_pendiente || '0'));
     let acompanantes = $derived(reservacion?.acompanantes || []);
@@ -80,11 +89,24 @@
         await cargarDatos(reservacion.id);
     }
 
-    function abrirCancelar() {
+    async function abrirCancelar() {
         motivoCancelacion = '';
         actaCancelacion = '';
         errorCancelacion = '';
+        errorResumenCancelacion = '';
+        resumenCancelacion = null;
         mostrarCancelar = true;
+
+        if (!reservacion) return;
+        cargandoResumenCancelacion = true;
+        try {
+            resumenCancelacion = await fetchResumenCancelacion(reservacion.id);
+        } catch (e: any) {
+            errorResumenCancelacion =
+                e.message || 'No se pudo calcular la liquidación de la cancelación.';
+        } finally {
+            cargandoResumenCancelacion = false;
+        }
     }
 
     async function ejecutarCancelacion() {
@@ -97,10 +119,23 @@
         cancelando = true;
         errorCancelacion = '';
         try {
-            await cancelarReservacion(reservacion.id, motivo, actaCancelacion.trim() || undefined);
-            toast.success('Reserva cancelada.');
+            const cancelada = await cancelarReservacion(
+                reservacion.id,
+                motivo,
+                actaCancelacion.trim() || undefined
+            );
+            const reembolso = parseFloat(cancelada.monto_reembolso || '0');
+            if (reembolso > 0) {
+                toast.success(
+                    `Reserva cancelada. Reembolso a devolver: $${reembolso.toFixed(2)}.`
+                );
+            } else {
+                toast.success('Reserva cancelada.');
+            }
             mostrarCancelar = false;
-            await goto('/reservaciones', { invalidateAll: true });
+            // Se queda en el detalle para que el usuario vea el reembolso y
+            // el saldo final de la cancelación.
+            await refrescar();
         } catch (e: any) {
             errorCancelacion = e.message || 'No se pudo cancelar la reserva.';
         } finally {
@@ -319,6 +354,12 @@
                         <span class="text-hotel-text-secondary">Pagado</span>
                         <span class="text-hotel-success-light">- ${reservacion.monto_pagado}</span>
                     </div>
+                    {#if parseFloat(reservacion.monto_reembolso || '0') > 0}
+                        <div class="flex justify-between">
+                            <span class="text-hotel-text-secondary">Reembolso a devolver</span>
+                            <span class="text-hotel-info-light">${reservacion.monto_reembolso}</span>
+                        </div>
+                    {/if}
                 </div>
 
                 <div class="mt-4 pt-4 border-t border-hotel-border/50">
@@ -484,6 +525,48 @@
                 </div>
             </div>
 
+            <!-- Liquidación estimada (P0-8): se calcula en el backend antes de cancelar -->
+            {#if cargandoResumenCancelacion}
+                <p class="text-xs text-hotel-text-tertiary">Calculando la liquidación de la cancelación...</p>
+            {:else if errorResumenCancelacion}
+                <p class="text-xs text-hotel-error-light">{errorResumenCancelacion}</p>
+            {:else if resumenCancelacion}
+                <div class="p-4 rounded-xl bg-hotel-bg/40 border border-hotel-border space-y-2">
+                    <p class="text-[10px] font-bold uppercase tracking-wider text-hotel-gold">Liquidación estimada</p>
+                    <div class="flex justify-between gap-3 text-xs">
+                        <span class="text-hotel-text-tertiary">
+                            Noches disfrutadas
+                            {#if resumenCancelacion.estado === 'EnCurso'}
+                                ({resumenCancelacion.noches_disfrutadas})
+                            {:else}
+                                (sin check-in)
+                            {/if}
+                        </span>
+                        <span class="text-hotel-text-primary">${resumenCancelacion.cargo_habitacion}</span>
+                    </div>
+                    <div class="flex justify-between gap-3 text-xs">
+                        <span class="text-hotel-text-tertiary">Consumos no reembolsables</span>
+                        <span class="text-hotel-text-primary">${resumenCancelacion.total_consumos}</span>
+                    </div>
+                    <div class="flex justify-between gap-3 pt-2 border-t border-hotel-border/50 text-sm">
+                        <span class="font-semibold text-hotel-text-primary">Cargos efectivos</span>
+                        <span class="font-bold text-hotel-text-primary">${resumenCancelacion.cargos_efectivos}</span>
+                    </div>
+                    <div class="flex justify-between gap-3 text-sm">
+                        <span class="font-semibold text-hotel-text-primary">Reembolso estimado</span>
+                        <span class="font-bold {parseFloat(resumenCancelacion.monto_reembolso) > 0 ? 'text-hotel-info-light' : 'text-hotel-text-tertiary'}">
+                            ${resumenCancelacion.monto_reembolso}
+                        </span>
+                    </div>
+                    {#if parseFloat(resumenCancelacion.saldo_pendiente) > 0}
+                        <div class="flex justify-between gap-3 text-sm">
+                            <span class="font-semibold text-hotel-error-light">Saldo que quedaría</span>
+                            <span class="font-bold text-hotel-error-light">${resumenCancelacion.saldo_pendiente}</span>
+                        </div>
+                    {/if}
+                </div>
+            {/if}
+
             <div class="p-4 rounded-xl bg-hotel-error/10 border border-hotel-error/20 space-y-2">
                 <p class="text-xs font-bold uppercase tracking-wider text-hotel-error-light">Ten en cuenta</p>
                 <ul class="text-xs text-hotel-text-secondary space-y-1 list-disc list-inside">
@@ -491,8 +574,24 @@
                     {#if reservacion.estado === 'EnCurso'}
                         <li>La habitación quedará en <span class="font-semibold text-hotel-text-primary">Limpieza</span> al liberarse.</li>
                     {/if}
-                    {#if parseFloat(reservacion.monto_pagado) > 0}
-                        <li>Hay <span class="font-semibold text-hotel-text-primary">${reservacion.monto_pagado}</span> pagados: el sistema no genera reembolsos automáticos, gestiónalo con el huésped.</li>
+                    {#if resumenCancelacion}
+                        {#if parseFloat(resumenCancelacion.monto_reembolso) > 0}
+                            <li>
+                                Se registrará un reembolso de
+                                <span class="font-semibold text-hotel-text-primary">${resumenCancelacion.monto_reembolso}</span>
+                                en la reserva. El desembolso se gestiona con el huésped; no genera un movimiento de caja automático.
+                            </li>
+                        {:else if parseFloat(resumenCancelacion.saldo_pendiente) > 0}
+                            <li>
+                                Quedaría un saldo pendiente de
+                                <span class="font-semibold text-hotel-text-primary">${resumenCancelacion.saldo_pendiente}</span>
+                                por noches disfrutadas y consumos.
+                            </li>
+                        {:else}
+                            <li>No hay reembolso ni saldo pendiente para esta cancelación.</li>
+                        {/if}
+                    {:else if parseFloat(reservacion.monto_pagado) > 0}
+                        <li>Hay <span class="font-semibold text-hotel-text-primary">${reservacion.monto_pagado}</span> pagados: el reembolso se calculará al confirmar.</li>
                     {:else}
                         <li>No hay pagos registrados para esta reserva.</li>
                     {/if}

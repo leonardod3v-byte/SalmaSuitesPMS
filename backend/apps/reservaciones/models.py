@@ -1,5 +1,7 @@
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import DateRangeField, RangeOperators
 from django.db import models
-from django.db.models import Q, CheckConstraint, F
+from django.db.models import Q, CheckConstraint, F, Func
 from apps.huespedes.models import Huesped
 from apps.habitaciones.models import Habitacion
 from apps.usuarios.models import User
@@ -42,6 +44,13 @@ class Reservacion(models.Model):
     monto_total_final = models.DecimalField(max_digits=10, decimal_places=2, default=0, editable=False)
     monto_pagado = models.DecimalField(max_digits=10, decimal_places=2, default=0, editable=False)
     saldo_pendiente = models.DecimalField(max_digits=10, decimal_places=2, default=0, editable=False)
+    monto_reembolso = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0, editable=False,
+        help_text=(
+            'Monto a devolver al huésped al cancelar la reserva (P0-8). '
+            'Se calcula al cancelar y no representa un movimiento de caja.'
+        ),
+    )
     fecha_checkin_real = models.DateTimeField(null=True, blank=True)
     fecha_checkout_real = models.DateTimeField(null=True, blank=True)
     precio_noche_aplicado = models.DecimalField(
@@ -69,6 +78,27 @@ class Reservacion(models.Model):
             CheckConstraint(
                 name='check_fecha_salida_gt_entrada',
                 condition=~Q(fecha_salida__lte=F('fecha_entrada')),
+            ),
+            # P0-4: dos reservas activas de la misma habitación no pueden
+            # solaparse. Es una garantía a nivel de base de datos que
+            # complementa el lock de ``crear_reservacion``: cubre escrituras
+            # concurrentes y cualquier alta directa que esquive el servicio.
+            # Requiere PostgreSQL + btree_gist (Supabase lo soporta).
+            ExclusionConstraint(
+                name='no_overlap_reserva_habitacion',
+                expressions=[
+                    ('id_habitacion', RangeOperators.EQUAL),
+                    (
+                        Func(
+                            F('fecha_entrada'),
+                            F('fecha_salida'),
+                            function='daterange',
+                            output_field=DateRangeField(),
+                        ),
+                        RangeOperators.OVERLAPS,
+                    ),
+                ],
+                condition=Q(estado__in=['Confirmada', 'EnCurso']),
             ),
         ]
 
@@ -138,11 +168,25 @@ class Pago(models.Model):
     metodo_pago = models.CharField(max_length=10, choices=METODO_PAGO)
     numero_referencia = models.CharField(max_length=50, blank=True)
     id_usuario = models.ForeignKey(User, on_delete=models.PROTECT)
+    # P0-6: clave del cliente para que un reintento idéntico del POST de pagos
+    # devuelva el mismo registro en lugar de duplicar el cobro. Se guarda por
+    # reservación (el endpoint es /reservaciones/<id>/pagos/).
+    idempotency_key = models.CharField(
+        max_length=64, null=True, blank=True, editable=False,
+        help_text='Clave de idempotencia enviada por el cliente (Idempotency-Key).',
+    )
 
     class Meta:
         db_table = 'pagos'
         verbose_name = 'Pago'
         verbose_name_plural = 'Pagos'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['id_reservacion', 'idempotency_key'],
+                condition=Q(idempotency_key__isnull=False),
+                name='uniq_pago_idempotency_key_por_reserva',
+            ),
+        ]
 
     def save(self, *args, **kwargs):
         # Defensa en la capa de modelo: aunque un pago se cree o modifique

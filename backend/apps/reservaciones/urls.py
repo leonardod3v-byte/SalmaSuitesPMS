@@ -7,6 +7,7 @@ urlpatterns = [
     path('<int:pk>/checkin/', views.checkin_reservacion, name='checkin_reservacion'),
     path('<int:pk>/checkout/', views.checkout_reservacion, name='checkout_reservacion'),
     path('<int:pk>/cancelar/', views.cancelar_reservacion, name='cancelar_reservacion'),
+    path('<int:pk>/resumen-cancelacion/', views.resumen_cancelacion, name='resumen_cancelacion'),
     path('<int:pk>/noshow/', views.noshow_reservacion, name='noshow_reservacion'),
     path('<int:pk>/resumen-checkout/', views.resumen_checkout, name='resumen_checkout'),
     path('<int:pk>/consumos/', views.consumos_reservacion, name='consumos_reservacion'),

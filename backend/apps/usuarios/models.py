@@ -2,6 +2,7 @@ from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 
@@ -23,6 +24,16 @@ class User(AbstractUser):
         db_table = 'usuarios'
         verbose_name = 'Usuario'
         verbose_name_plural = 'Usuarios'
+        constraints = [
+            # P0-10: email único sin distinguir mayúsculas. La condición
+            # permite que varios usuarios no tengan email (''), algo habitual
+            # en el personal que solo inicia sesión con ``username``.
+            models.UniqueConstraint(
+                Lower('email'),
+                condition=~models.Q(email=''),
+                name='uniq_usuarios_email_lower',
+            ),
+        ]
 
     def __str__(self):
         return self.username

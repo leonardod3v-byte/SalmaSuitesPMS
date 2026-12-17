@@ -10,6 +10,7 @@ class ActividadLog(models.Model):
         ('Consumo', 'Consumo'),
         ('Cambio estado habitación', 'Cambio estado habitación'),
         ('Cancelación', 'Cancelación'),
+        ('Reembolso', 'Reembolso'),
         ('No‑show', 'No‑show'),
         ('Actualización de huésped', 'Actualización de huésped'),
         ('Otra', 'Otra'),

@@ -5,6 +5,7 @@
     import Select from '$components/ui/Select.svelte';
     import Icon from '$components/ui/Icons.svelte';
     import { fetchResumenCheckout, realizarCheckout, registrarPago } from '$lib/services/reservaciones';
+    import { nuevoIdempotencyKey } from '$lib/services/api';
     import type { Reservacion, ResumenCheckout } from '$lib/types/reservacion';
 
     let {
@@ -20,6 +21,9 @@
     let resumen = $state<ResumenCheckout | null>(null);
     let metodoPago = $state<'Efectivo' | 'Tarjeta' | 'PagoMovil'>('Efectivo');
     let referencia = $state('');
+    // Reutilizada si el cobro se completó pero el check-out falló: el
+    // reintento no duplica el pago (P0-6).
+    let idempotencyKey = $state(nuevoIdempotencyKey());
 
     let saldoPendiente = $derived(parseFloat(resumen?.saldo_pendiente || '0'));
     let requierePago = $derived(saldoPendiente > 0 && reservacion.modalidad_pago !== 'Crédito');
@@ -43,13 +47,18 @@
         error = '';
         try {
             if (requierePago) {
-                await registrarPago(reservacion.id, {
-                    monto: saldoPendiente,
-                    metodo_pago: metodoPago,
-                    numero_referencia: referencia,
-                });
+                await registrarPago(
+                    reservacion.id,
+                    {
+                        monto: saldoPendiente,
+                        metodo_pago: metodoPago,
+                        numero_referencia: referencia,
+                    },
+                    idempotencyKey
+                );
             }
             await realizarCheckout(reservacion.id);
+            idempotencyKey = nuevoIdempotencyKey();
             toast.success('Check‑out realizado correctamente.');
             onclose();
         } catch (e: any) {

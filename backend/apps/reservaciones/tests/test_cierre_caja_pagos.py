@@ -8,10 +8,12 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.bitacora.caja import calcular_totales_pagos
 from apps.bitacora.models import CierreCaja
 from apps.bitacora.services import realizar_cierre_caja
 from apps.habitaciones.models import Habitacion
 from apps.huespedes.models import Huesped
+from apps.reportes.pdf_services import generar_cierre_caja_pdf
 from apps.reservaciones.models import Pago, Reservacion
 from apps.reservaciones.services import crear_reservacion, registrar_pago_extra
 from apps.usuarios.models import User
@@ -64,6 +66,44 @@ class CierreCajaPagosTests(TestCase):
 
     def _cerrar_caja(self):
         return realizar_cierre_caja(self.hoy, self.usuario)
+
+    def _crear_pagos(self, reserva):
+        for monto, metodo in (
+            ('40.00', 'Efectivo'),
+            ('30.00', 'Tarjeta'),
+            ('20.00', 'PagoMovil'),
+        ):
+            Pago.objects.create(
+                id_reservacion=reserva,
+                monto=Decimal(monto),
+                metodo_pago=metodo,
+                id_usuario=self.usuario,
+            )
+
+    def test_totales_de_pagos_en_una_sola_consulta(self):
+        reserva = self._crear_reserva()
+        self._crear_pagos(reserva)
+
+        with self.assertNumQueries(1):
+            totales = calcular_totales_pagos(self.hoy)
+
+        self.assertEqual(totales['total_efectivo'], Decimal('40.00'))
+        self.assertEqual(totales['total_tarjeta'], Decimal('30.00'))
+        self.assertEqual(totales['total_pago_movil'], Decimal('20.00'))
+        self.assertEqual(totales['total_general'], Decimal('90.00'))
+
+    def test_cierre_y_pdf_mantienen_los_mismos_totales(self):
+        reserva = self._crear_reserva()
+        self._crear_pagos(reserva)
+
+        cierre = self._cerrar_caja()
+        self.assertEqual(cierre.total_efectivo, Decimal('40.00'))
+        self.assertEqual(cierre.total_tarjeta, Decimal('30.00'))
+        self.assertEqual(cierre.total_pago_movil, Decimal('20.00'))
+        self.assertEqual(cierre.total_general, Decimal('90.00'))
+
+        pdf = generar_cierre_caja_pdf(self.hoy)
+        self.assertTrue(pdf.getvalue().startswith(b'%PDF'))
 
     def test_pago_extra_permitido_con_caja_abierta(self):
         reserva = self._crear_reserva()

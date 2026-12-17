@@ -2,6 +2,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -572,6 +573,64 @@ class PagosConsumosTests(BaseIntegridadReservasTests):
         )
         self.assertEqual(respuesta.status_code, 400)
         self.assertFalse(Consumo.objects.exists())
+
+
+class ConstraintSolapamientoTests(BaseIntegridadReservasTests):
+    """P0-4: la base de datos impide solapamientos activos por sí misma."""
+
+    def setUp(self):
+        super().setUp()
+        if connection.vendor != 'postgresql':
+            self.skipTest('ExclusionConstraint requiere PostgreSQL.')
+
+    def _crear_reserva_directa(self, inicio, noches=1, estado='Confirmada'):
+        return Reservacion.objects.create(
+            id_huesped_titular=self.huesped,
+            id_habitacion=self.habitacion,
+            fecha_entrada=inicio,
+            fecha_salida=inicio + timedelta(days=noches),
+            numero_noches=noches,
+            total_habitacion=Decimal('100.00'),
+            estado=estado,
+            modalidad_pago='Contado',
+            precio_noche_aplicado=Decimal('100.00'),
+            monto_total_final=Decimal('100.00'),
+            monto_pagado=Decimal('100.00'),
+            saldo_pendiente=Decimal('0.00'),
+        )
+
+    def test_constraint_de_exclusion_existe_en_la_base(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM pg_constraint "
+                "WHERE conname = %s AND conrelid = 'reservaciones'::regclass",
+                ['no_overlap_reserva_habitacion'],
+            )
+            self.assertIsNotNone(cursor.fetchone())
+
+    def test_bd_rechaza_solapamiento_aunque_se_esquive_el_servicio(self):
+        inicio = self.hoy + timedelta(days=5)
+        self._crear_reserva_directa(inicio, noches=2)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self._crear_reserva_directa(inicio + timedelta(days=1), noches=2)
+
+        self.assertEqual(Reservacion.objects.count(), 1)
+
+    def test_bd_permite_reservas_adyacentes(self):
+        inicio = self.hoy + timedelta(days=5)
+        self._crear_reserva_directa(inicio, noches=2)
+        self._crear_reserva_directa(inicio + timedelta(days=2), noches=1)
+
+        self.assertEqual(Reservacion.objects.count(), 2)
+
+    def test_bd_permite_solapar_reservas_canceladas(self):
+        inicio = self.hoy + timedelta(days=5)
+        self._crear_reserva_directa(inicio, noches=3)
+        self._crear_reserva_directa(inicio + timedelta(days=1), noches=1, estado='Cancelada')
+
+        self.assertEqual(Reservacion.objects.count(), 2)
 
 
 class SoloAlojadosTests(BaseIntegridadReservasTests):

@@ -14,6 +14,18 @@ export function getCsrfToken(): string | null {
     return match ? decodeURIComponent(match[1]) : null;
 }
 
+/**
+ * Genera una clave para el header `Idempotency-Key` (P0-6). Se reutiliza en
+ * los reintentos de una misma operación de pago; el backend devuelve el pago
+ * original en lugar de duplicarlo.
+ */
+export function nuevoIdempotencyKey(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 export async function apiFetch<T = unknown>(
     path: string,
     options: {

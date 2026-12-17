@@ -58,6 +58,7 @@ class ReservacionSerializer(serializers.ModelSerializer):
             'estado', 'modalidad_pago', 'metodo_pago_inicial', 'numero_referencia_inicial',
             'requiere_factura', 'acta', 'motivo_cancelacion',
             'monto_total_consumos', 'monto_total_final', 'monto_pagado', 'saldo_pendiente',
+            'monto_reembolso',
             'fecha_checkin_real', 'fecha_checkout_real',
             'habitacion_numero', 'habitacion_tipo',
             'huesped_nombre', 'huesped_documento', 'huesped_titular_detalle',
@@ -68,6 +69,7 @@ class ReservacionSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'numero_noches', 'total_habitacion', 'monto_total_consumos',
             'monto_total_final', 'monto_pagado', 'saldo_pendiente',
+            'monto_reembolso',
             'fecha_checkin_real', 'fecha_checkout_real'
         ]
 
@@ -201,6 +203,12 @@ class PagoCreateSerializer(serializers.Serializer):
     )
     metodo_pago = serializers.ChoiceField(choices=Pago.METODO_PAGO)
     numero_referencia = serializers.CharField(required=False, allow_blank=True, default='')
+    # Alternativa al header ``Idempotency-Key`` para clientes que no pueden
+    # fijar cabeceras (por ejemplo integraciones sencillas). El header tiene
+    # prioridad si llegan ambos.
+    idempotency_key = serializers.CharField(
+        required=False, allow_blank=True, max_length=64, default=''
+    )
 
 
 class ConsumoSerializer(serializers.ModelSerializer):

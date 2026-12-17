@@ -6,7 +6,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import update_last_login
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.middleware.csrf import get_token
 from django.utils import timezone
 from django.utils.crypto import get_random_string
@@ -401,7 +401,19 @@ def gestion_usuarios(request):
 
     serializer = UserCreateUpdateSerializer(data=data)
     if serializer.is_valid():
-        user = serializer.save()
+        try:
+            user = serializer.save()
+        except IntegrityError:
+            # P0-10: dos altas concurrentes con el mismo email pasan la
+            # validación del serializer; el índice único de BD devuelve 400.
+            logger.warning(
+                'Email duplicado al crear usuario (solicitado por %s)',
+                request.user.username,
+            )
+            return Response(
+                {'email': ['Ya existe un usuario con ese correo electrónico.']},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         logger.info(
             'Usuario %s creado por %s', user.username, request.user.username
         )
@@ -440,7 +452,18 @@ def gestion_usuario_individual(request, pk):
 
         serializer = UserCreateUpdateSerializer(user, data=request.data, partial=True)
         if serializer.is_valid():
-            user = serializer.save()
+            try:
+                user = serializer.save()
+            except IntegrityError:
+                logger.warning(
+                    'Email duplicado al actualizar usuario %s (solicitado por %s)',
+                    user.username,
+                    request.user.username,
+                )
+                return Response(
+                    {'email': ['Ya existe un usuario con ese correo electrónico.']},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             return Response(UserSerializer(user).data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 

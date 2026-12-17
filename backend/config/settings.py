@@ -76,6 +76,8 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    # Necesario para ExclusionConstraint (solapamiento de reservas, P0-4).
+    'django.contrib.postgres',
 
     'rest_framework',
     'rest_framework.authtoken',
@@ -203,6 +205,8 @@ CORS_ALLOW_HEADERS = [
     'user-agent',
     'x-csrftoken',
     'x-requested-with',
+    # P0-6: clave de idempotencia para el POST de pagos.
+    'idempotency-key',
 ]
 
 CSRF_TRUSTED_ORIGINS = os.environ.get(
