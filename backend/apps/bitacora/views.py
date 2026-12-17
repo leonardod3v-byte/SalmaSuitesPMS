@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
-from apps.utils import mensaje_error_validacion
+from apps.utils import mensaje_error_validacion, parsear_limite
 
 from .serializers import ActividadLogSerializer, CierreCajaSerializer
 from . import services
@@ -15,7 +15,7 @@ from . import services
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def lista_actividades(request):
-    limit = int(request.query_params.get('limit', 20))
+    limit = parsear_limite(request, default=20, maximo=200)
     actividades = services.listar_actividades(limit=limit)
     serializer = ActividadLogSerializer(actividades, many=True)
     return Response(serializer.data)

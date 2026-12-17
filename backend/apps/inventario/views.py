@@ -5,7 +5,7 @@ from rest_framework import status
 from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError
 
-from apps.utils import mensaje_error_validacion
+from apps.utils import mensaje_error_validacion, parsear_limite
 
 from .models import Producto
 from .serializers import (
@@ -26,7 +26,8 @@ def productos_lista(request):
         categoria = request.query_params.get('categoria')
         estado = request.query_params.get('estado')
         productos = services.listar_productos(categoria=categoria, estado=estado)
-        serializer = ProductoSerializer(productos, many=True)
+        limite = parsear_limite(request, default=500, maximo=1000)
+        serializer = ProductoSerializer(productos[:limite], many=True)
         return Response(serializer.data)
 
     elif request.method == 'POST':
@@ -74,7 +75,8 @@ def movimientos_lista(request):
         return Response({'error': 'Acceso denegado.'}, status=status.HTTP_403_FORBIDDEN)
     producto_id = request.query_params.get('producto_id')
     movimientos = services.listar_movimientos(producto_id=producto_id)
-    serializer = InventarioMovimientoSerializer(movimientos, many=True)
+    limite = parsear_limite(request, default=200, maximo=1000)
+    serializer = InventarioMovimientoSerializer(movimientos[:limite], many=True)
     return Response(serializer.data)
 
 

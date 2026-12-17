@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework import status
 from django.shortcuts import get_object_or_404
 from django.http import FileResponse
+from django.utils import timezone
 from datetime import date, timedelta
 
 from . import services
@@ -23,7 +24,7 @@ def detalle_diario(request):
         return Response({'error': 'Formato de fecha inválido.'}, status=status.HTTP_400_BAD_REQUEST)
 
     if request.user.role == 'recepcionista':
-        hoy = date.today()
+        hoy = timezone.localdate()
         limite = hoy - timedelta(days=7)
         if fecha < limite or fecha > hoy:
             return Response({'error': 'Solo puedes consultar los últimos 7 días.'}, status=status.HTTP_403_FORBIDDEN)
@@ -71,7 +72,7 @@ def hoja_huesped_pdf(request, reserva_id):
     buffer = generar_hoja_huesped(reserva)
 
     nombre_huesped = f"{reserva.id_huesped_titular.nombres}_{reserva.id_huesped_titular.apellidos}".replace(' ', '_')
-    filename = f'Hoja_Registro_{nombre_huesped}_{date.today().isoformat()}.pdf'
+    filename = f'Hoja_Registro_{nombre_huesped}_{timezone.localdate().isoformat()}.pdf'
 
     return FileResponse(buffer, as_attachment=False, filename=filename, content_type='application/pdf')
 
@@ -84,9 +85,9 @@ def registro_reservaciones_pdf(request):
         try:
             fecha = date.fromisoformat(fecha_str)
         except ValueError:
-            fecha = date.today()
+            fecha = timezone.localdate()
     else:
-        fecha = date.today()
+        fecha = timezone.localdate()
 
     buffer = generar_registro_reservaciones_semanal(fecha)
     filename = f'Registro_Semanal_{fecha.isoformat()}.pdf'

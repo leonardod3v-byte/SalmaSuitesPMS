@@ -12,7 +12,7 @@
     import Icon from '$components/ui/Icons.svelte';
     import BookingCalendar from '$components/reservaciones/BookingCalendar.svelte';
     import ReservaForm from '$components/reservaciones/ReservaForm.svelte';
-    import { fetchReservaciones } from '$lib/services/reservaciones';
+    import { fetchReservaciones, fetchReservasCalendario } from '$lib/services/reservaciones';
     import { fetchHabitaciones } from '$lib/services/habitaciones';
     import { toast } from '$lib/stores/toast';
     import type { Reservacion } from '$lib/types/reservacion';
@@ -51,15 +51,33 @@
         return lunes;
     }
 
+    function fechaSemanaFin(inicio: Date): string {
+        const fin = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + 6);
+        return fechaISO(fin);
+    }
+
     async function cargarReservaciones() {
         cargando = true;
         error = '';
         try {
-            // Se cargan todas las reservas y todos los filtros se aplican en
-            // cliente: así el calendario y la lista comparten exactamente el
-            // mismo conjunto sin depender de una recarga del servidor.
+            // Calendario: solo la semana visible (evita traer todo el histórico).
+            // Lista: todo el histórico o el rango de fechas elegido por el usuario.
+            let peticionReservas: Promise<Reservacion[]>;
+            if (vista === 'calendario') {
+                peticionReservas = fetchReservasCalendario(
+                    fechaISO(semanaInicio),
+                    fechaSemanaFin(semanaInicio)
+                );
+            } else {
+                const params = new URLSearchParams();
+                if (fechaDesde) params.set('desde', fechaDesde);
+                if (fechaHasta) params.set('hasta', fechaHasta);
+                const query = params.toString();
+                peticionReservas = fetchReservaciones(query || undefined);
+            }
+
             const [r, h] = await Promise.all([
-                fetchReservaciones(),
+                peticionReservas,
                 fetchHabitaciones(),
             ]);
             reservaciones = r;
@@ -75,6 +93,11 @@
         cargarReservaciones();
     });
 
+    async function cambiarVista(nuevaVista: string) {
+        vista = nuevaVista as 'calendario' | 'lista';
+        await cargarReservaciones();
+    }
+
     // ── Navegación del calendario ───────────────────────────────────────────
     // OJO: las instancias de Date no son proxies reactivos en Svelte 5.
     // Hay que REASIGNAR una fecha nueva; mutar con setDate() no invalida
@@ -85,10 +108,12 @@
             semanaInicio.getMonth(),
             semanaInicio.getDate() + deltaSemanas * 7
         );
+        if (vista === 'calendario') cargarReservaciones();
     }
 
     function irAHoy() {
         semanaInicio = getLunes();
+        if (vista === 'calendario') cargarReservaciones();
     }
 
     /** Lleva la semana visible a la que contiene la fecha indicada (YYYY-MM-DD). */
@@ -102,6 +127,7 @@
     function onCambioRango() {
         const referencia = fechaDesde || fechaHasta;
         if (referencia) irASemanaDe(referencia);
+        cargarReservaciones();
     }
 
     function limpiarFiltros() {
@@ -111,6 +137,7 @@
         filtroHabitacion = 'todas';
         busqueda = '';
         semanaInicio = getLunes();
+        cargarReservaciones();
     }
 
     async function refrescar() {
@@ -312,7 +339,7 @@
                     <Tabs
                         tabs={[{ key: 'calendario', label: 'Calendario' }, { key: 'lista', label: 'Lista' }]}
                         active={vista}
-                        onchange={(k: string) => vista = k as 'calendario' | 'lista'}
+                        onchange={cambiarVista}
                     />
                 </div>
             </div>

@@ -9,6 +9,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
+from apps.utils import mensaje_error_validacion, parsear_limite
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -26,7 +27,7 @@ DOCUMENTO_DUPLICADO_ERROR = (
 @permission_classes([IsAuthenticated])
 def lista_huespedes(request):
     if request.method == 'GET':
-        qs = Huesped.objects.select_related('ocupacion').all()
+        qs = Huesped.objects.select_related('ocupacion').order_by('apellidos', 'nombres', 'id')
 
         search = request.query_params.get('search', '').strip()
         if search:
@@ -56,7 +57,8 @@ def lista_huespedes(request):
                 Q(id__in=ids_titulares) | Q(id__in=ids_acompanantes)
             ).distinct()
 
-        serializer = HuespedSerializer(qs, many=True)
+        limite = parsear_limite(request, default=500, maximo=1000)
+        serializer = HuespedSerializer(qs[:limite], many=True)
         return Response(serializer.data)
 
     elif request.method == 'POST':

@@ -1,8 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte';
-    import { Chart, registerables } from 'chart.js';
-
-    Chart.register(...registerables);
+    import type { Chart as ChartInstance } from 'chart.js';
 
     interface Props {
         data: {
@@ -14,7 +12,7 @@
 
     let { data }: Props = $props();
     let canvas: HTMLCanvasElement | undefined = $state();
-    let chart: Chart | null = null;
+    let chart: ChartInstance | null = null;
 
     const hoyISO = new Date().toISOString().split('T')[0];
 
@@ -32,22 +30,32 @@
         return () => { if (chart) chart.destroy(); };
     });
 
-    function crearGrafico() {
-        if (!canvas || !data) return;
-        if (chart) chart.destroy();
+    async function crearGrafico() {
+        const canvasActual = canvas;
+        const datosActuales = data;
+        if (!canvasActual || !datosActuales) return;
 
-        const labels = data.dias.map(d => d.dia.substring(0, 3));
-        const valores = data.dias.map(d => d.porcentaje);
-        const indiceHoy = data.dias.findIndex(d => d.fecha === hoyISO);
+        // Importación dinámica: Chart.js solo se descarga al montar el gráfico.
+        const { Chart, registerables } = await import('chart.js');
+        Chart.register(...registerables);
 
-        chart = new Chart(canvas, {
+        if (chart) {
+            chart.destroy();
+            chart = null;
+        }
+
+        const labels = datosActuales.dias.map(d => d.dia.substring(0, 3));
+        const valores = datosActuales.dias.map(d => d.porcentaje);
+        const indiceHoy = datosActuales.dias.findIndex(d => d.fecha === hoyISO);
+
+        chart = new Chart(canvasActual, {
             type: 'bar',
             data: {
                 labels,
                 datasets: [{
                     label: 'Ocupación',
                     data: valores,
-                    backgroundColor: data.dias.map((_, i) =>
+                    backgroundColor: datosActuales.dias.map((_, i) =>
                         i === indiceHoy
                             ? 'rgba(179, 142, 93, 0.95)'
                             : 'rgba(179, 142, 93, 0.25)'
@@ -77,11 +85,11 @@
                         displayColors: false,
                         callbacks: {
                             title: (ctx) => {
-                                const dia = data.dias[ctx[0].dataIndex];
+                                const dia = datosActuales.dias[ctx[0].dataIndex];
                                 return dia.dia.toUpperCase();
                             },
                             label: (ctx) => {
-                                const dia = data.dias[ctx.dataIndex];
+                                const dia = datosActuales.dias[ctx.dataIndex];
                                 return `${dia.porcentaje}% · ${dia.ocupadas}/${dia.disponibles} habs.`;
                             }
                         }

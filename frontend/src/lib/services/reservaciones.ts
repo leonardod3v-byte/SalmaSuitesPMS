@@ -1,7 +1,6 @@
 import { apiFetch } from './api';
 import type {
     Reservacion,
-    ReservaListItem,
     Consumo,
     Pago,
     ResumenCheckout,
@@ -14,9 +13,10 @@ export function fetchReservaciones(params?: string): Promise<Reservacion[]> {
     return apiFetch<Reservacion[]>(`/reservaciones/${query}`);
 }
 
-// Calendario
-export function fetchReservasCalendario(semanaInicio: string): Promise<ReservaListItem[]> {
-    return apiFetch<ReservaListItem[]>(`/reservaciones/?desde=${semanaInicio}&hasta=${semanaInicio}&formato=calendario`);
+// Calendario: rango inclusivo [inicio, fin] de días visibles.
+export function fetchReservasCalendario(inicio: string, fin: string = inicio): Promise<Reservacion[]> {
+    const params = new URLSearchParams({ desde: inicio, hasta: fin });
+    return apiFetch<Reservacion[]>(`/reservaciones/?${params.toString()}`);
 }
 
 // CRUD

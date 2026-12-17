@@ -2,8 +2,14 @@ from django.core.cache import cache
 from datetime import date, timedelta
 from decimal import Decimal
 from django.db.models import Sum, Count, Q
+from django.utils import timezone
 
-from apps.cache_utils import KEY_DASHBOARD_KPIS, KEY_DASHBOARD_OCUPACION_SEMANAL, TTL_DASHBOARD
+from apps.cache_utils import (
+    KEY_DASHBOARD_KPIS,
+    KEY_DASHBOARD_OCUPACION_SEMANAL,
+    KEY_DASHBOARD_PROXIMOS_CHECKOUTS,
+    TTL_DASHBOARD,
+)
 from apps.habitaciones.models import Habitacion
 from apps.reservaciones.models import Reservacion
 from apps.reservaciones.models import Pago
@@ -78,7 +84,7 @@ def _calcular_kpis(hoy: date):
 
 
 def obtener_kpis():
-    hoy = date.today()
+    hoy = timezone.localdate()
     cache_key = KEY_DASHBOARD_KPIS.format(fecha=hoy.isoformat())
     data = cache.get(cache_key)
     if data is None:
@@ -130,7 +136,7 @@ def _calcular_ocupacion_semanal(hoy: date, lunes: date, domingo: date):
 
 
 def obtener_ocupacion_semanal():
-    hoy = date.today()
+    hoy = timezone.localdate()
     lunes = hoy - timedelta(days=hoy.weekday())
     domingo = lunes + timedelta(days=6)
 
@@ -143,7 +149,12 @@ def obtener_ocupacion_semanal():
 
 
 def proximos_checkouts():
-    hoy = date.today()
+    hoy = timezone.localdate()
+    cache_key = KEY_DASHBOARD_PROXIMOS_CHECKOUTS.format(fecha=hoy.isoformat())
+    data = cache.get(cache_key)
+    if data is not None:
+        return data
+
     reservas = Reservacion.objects.filter(
         estado='EnCurso',
         fecha_salida=hoy
@@ -156,4 +167,6 @@ def proximos_checkouts():
             'habitacion': r.id_habitacion.numero,
             'fecha_salida': str(r.fecha_salida),
         })
-    return {'total': len(data), 'reservas': data}
+    resultado = {'total': len(data), 'reservas': data}
+    cache.set(cache_key, resultado, TTL_DASHBOARD)
+    return resultado

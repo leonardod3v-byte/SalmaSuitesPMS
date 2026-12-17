@@ -18,6 +18,24 @@ def mensaje_error_validacion(exc, default: str = 'Datos inválidos.') -> str:
     return default
 
 
+def parsear_limite(request, default: int = 100, maximo: int = 500) -> int:
+    """Lee ``?limit=`` de forma segura y acota el resultado a un máximo.
+
+    Los endpoints de listado conservan su contrato de arreglo JSON, pero
+    evitan devolver tablas completas si el cliente pide/omite un límite.
+    """
+    raw = request.query_params.get('limit')
+    if raw in (None, ''):
+        return default
+    try:
+        valor = int(raw)
+    except (TypeError, ValueError):
+        return default
+    if valor < 1:
+        return default
+    return min(valor, maximo)
+
+
 # ─── Teléfono ────────────────────────────────────────────────────────────────
 
 def validar_telefono(value, requerido=False):

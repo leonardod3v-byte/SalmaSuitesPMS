@@ -260,11 +260,23 @@ DEFAULT_FROM_EMAIL = os.environ.get(
 )
 EMAIL_TIMEOUT = 10
 
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'salmasuite-cache',
-        'TIMEOUT': 300,
-        'OPTIONS': {'MAX_ENTRIES': 5000},
+REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+if REDIS_URL:
+    # Producción / multi-worker: caché compartida entre procesos.
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+            'TIMEOUT': 300,
+        }
     }
-}
+else:
+    # Fallback funcional para desarrollo sin Redis (por proceso).
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'salmasuite-cache',
+            'TIMEOUT': 300,
+            'OPTIONS': {'MAX_ENTRIES': 5000},
+        }
+    }

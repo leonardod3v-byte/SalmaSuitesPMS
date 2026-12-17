@@ -6,7 +6,7 @@ from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError
 
-from apps.utils import mensaje_error_validacion
+from apps.utils import mensaje_error_validacion, parsear_limite
 
 from .models import Reservacion, Consumo, Pago, ReservacionHuespedes
 from .serializers import (
@@ -42,7 +42,7 @@ def _reservaciones_con_detalle():
 @permission_classes([IsAuthenticated])
 def lista_reservaciones(request):
     if request.method == 'GET':
-        qs = _reservaciones_con_detalle().all()
+        qs = _reservaciones_con_detalle().all().order_by('-fecha_entrada', '-id')
 
         estado = request.query_params.get('estado')
         if estado:
@@ -56,7 +56,8 @@ def lista_reservaciones(request):
         if hasta:
             qs = qs.filter(fecha_entrada__lte=hasta)
 
-        serializer = ReservacionSerializer(qs, many=True)
+        limite = parsear_limite(request, default=500, maximo=1000)
+        serializer = ReservacionSerializer(qs[:limite], many=True)
         return Response(serializer.data)
 
     elif request.method == 'POST':

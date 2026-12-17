@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework import status
 from django.shortcuts import get_object_or_404
 from django.db.models import Q
+from apps.utils import parsear_limite
 from .models import Empresa
 from .serializers import EmpresaSerializer
 
@@ -11,7 +12,7 @@ from .serializers import EmpresaSerializer
 @permission_classes([IsAuthenticated])
 def lista_empresas(request):
     if request.method == 'GET':
-        qs = Empresa.objects.filter(activo=True)
+        qs = Empresa.objects.filter(activo=True).order_by('nombre', 'id')
 
         search = request.query_params.get('search', '').strip()
         if search:
@@ -20,7 +21,8 @@ def lista_empresas(request):
                 Q(rif__icontains=search)
             )
 
-        serializer = EmpresaSerializer(qs, many=True)
+        limite = parsear_limite(request, default=500, maximo=1000)
+        serializer = EmpresaSerializer(qs[:limite], many=True)
         return Response(serializer.data)
 
     elif request.method == 'POST':

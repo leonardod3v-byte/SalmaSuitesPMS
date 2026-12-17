@@ -515,18 +515,26 @@ def generar_registro_reservaciones_semanal(fecha_referencia=None):
 # --- CIERRE DE CAJA DIARIO ---
 def generar_cierre_caja_pdf(fecha):
     from apps.reservaciones.models import Pago
-    from apps.bitacora.caja import calcular_totales_pagos
 
     pagos = list(
         Pago.objects.filter(fecha_hora__date=fecha)
         .select_related('id_reservacion__id_huesped_titular')
         .order_by('fecha_hora')
     )
-    totales = calcular_totales_pagos(fecha)
-    total_efectivo = totales['total_efectivo']
-    total_tarjeta = totales['total_tarjeta']
-    total_pago_movil = totales['total_pago_movil']
-    total_general = totales['total_general']
+    # Los totales salen del mismo listado ya consultado (sin segunda query).
+    total_efectivo = sum(
+        (p.monto for p in pagos if p.metodo_pago == 'Efectivo'),
+        Decimal('0.00'),
+    )
+    total_tarjeta = sum(
+        (p.monto for p in pagos if p.metodo_pago == 'Tarjeta'),
+        Decimal('0.00'),
+    )
+    total_pago_movil = sum(
+        (p.monto for p in pagos if p.metodo_pago == 'PagoMovil'),
+        Decimal('0.00'),
+    )
+    total_general = total_efectivo + total_tarjeta + total_pago_movil
 
     buffer = BytesIO()
     page_width, page_height = 210 * mm, 297 * mm
