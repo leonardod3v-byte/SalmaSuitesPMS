@@ -41,3 +41,14 @@ class CierreCaja(models.Model):
         db_table = 'cierres_caja'
         verbose_name = 'Cierre de caja'
         verbose_name_plural = 'Cierres de caja'
+        constraints = [
+            models.CheckConstraint(
+                name='check_cierre_caja_totales_no_negativos',
+                condition=(
+                    models.Q(total_efectivo__gte=0)
+                    & models.Q(total_tarjeta__gte=0)
+                    & models.Q(total_pago_movil__gte=0)
+                    & models.Q(total_general__gte=0)
+                ),
+            ),
+        ]

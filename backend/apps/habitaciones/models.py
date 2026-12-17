@@ -48,6 +48,15 @@ class Habitacion(models.Model):
         db_table = 'habitaciones'
         verbose_name = 'Habitación'
         verbose_name_plural = 'Habitaciones'
+        constraints = [
+            models.CheckConstraint(
+                name='check_habitacion_precios_no_negativos',
+                condition=(
+                    models.Q(precio_por_noche__gte=0)
+                    & models.Q(precio_empresa__gte=0)
+                ),
+            ),
+        ]
 
     def __str__(self):
         return f"Habitación {self.numero} - {self.categoria_tipo}"

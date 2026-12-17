@@ -74,10 +74,36 @@ class Reservacion(models.Model):
         db_table = 'reservaciones'
         verbose_name = 'Reservación'
         verbose_name_plural = 'Reservaciones'
+        indexes = [
+            # P2-2: acelera la consulta de disponibilidad/solapamiento por
+            # habitación, estado activo y rango de fechas.
+            models.Index(
+                fields=['id_habitacion', 'estado', 'fecha_entrada', 'fecha_salida'],
+                name='idx_reserva_hab_estado_fechas',
+            ),
+        ]
         constraints = [
             CheckConstraint(
                 name='check_fecha_salida_gt_entrada',
                 condition=~Q(fecha_salida__lte=F('fecha_entrada')),
+            ),
+            # P2-2: los importes monetarios de la reserva nunca pueden ser
+            # negativos. El saldo se controla aparte porque hay datos
+            # históricos con sobrepago (ver migración 0007).
+            CheckConstraint(
+                name='check_reservacion_montos_no_negativos',
+                condition=(
+                    Q(total_habitacion__gte=0)
+                    & Q(monto_total_consumos__gte=0)
+                    & Q(monto_total_final__gte=0)
+                    & Q(monto_pagado__gte=0)
+                    & Q(monto_reembolso__gte=0)
+                    & Q(precio_noche_aplicado__gte=0)
+                ),
+            ),
+            CheckConstraint(
+                name='check_reservacion_saldo_pendiente_no_negativo',
+                condition=Q(saldo_pendiente__gte=0),
             ),
             # P0-4: dos reservas activas de la misma habitación no pueden
             # solaparse. Es una garantía a nivel de base de datos que
@@ -150,6 +176,17 @@ class Consumo(models.Model):
         db_table = 'consumos'
         verbose_name = 'Consumo'
         verbose_name_plural = 'Consumos'
+        # Nota: ``id_reservacion`` ya está indexado automáticamente por ser FK.
+        constraints = [
+            CheckConstraint(
+                name='check_consumo_cantidad_positiva',
+                condition=Q(cantidad__gt=0),
+            ),
+            CheckConstraint(
+                name='check_consumo_valores_no_negativos',
+                condition=Q(precio_unitario__gte=0) & Q(total__gte=0),
+            ),
+        ]
 
     def save(self, *args, **kwargs):
         self.total = self.cantidad * self.precio_unitario
@@ -180,11 +217,19 @@ class Pago(models.Model):
         db_table = 'pagos'
         verbose_name = 'Pago'
         verbose_name_plural = 'Pagos'
+        indexes = [
+            # P2-2: consultas de caja/reportes por rango de fecha_hora.
+            models.Index(fields=['fecha_hora'], name='idx_pago_fecha_hora'),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['id_reservacion', 'idempotency_key'],
                 condition=Q(idempotency_key__isnull=False),
                 name='uniq_pago_idempotency_key_por_reserva',
+            ),
+            CheckConstraint(
+                name='check_pago_monto_positivo',
+                condition=Q(monto__gt=0),
             ),
         ]
 

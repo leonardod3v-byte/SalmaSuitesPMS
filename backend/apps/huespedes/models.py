@@ -1,4 +1,6 @@
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.db import models
+from django.db.models.functions import Upper
 from apps.configuracion.models import Ocupacion
 
 class Huesped(models.Model):
@@ -31,10 +33,36 @@ class Huesped(models.Model):
         db_table = 'huespedes'
         verbose_name = 'Huésped'
         verbose_name_plural = 'Huéspedes'
+        indexes = [
+            # P2-2: orden/filtro por nombre completo.
+            models.Index(
+                fields=['apellidos', 'nombres'],
+                name='idx_huesped_apellidos_nombres',
+            ),
+            # Búsquedas ``icontains`` del listado (Django genera
+            # UPPER(columna) LIKE UPPER(%s)): índices trigrama GIN sobre la
+            # expresión normalizada. Requiere la extensión pg_trgm.
+            GinIndex(
+                OpClass(Upper('nombres'), name='gin_trgm_ops'),
+                name='idx_huesped_nombres_trgm',
+            ),
+            GinIndex(
+                OpClass(Upper('apellidos'), name='gin_trgm_ops'),
+                name='idx_huesped_apellidos_trgm',
+            ),
+            GinIndex(
+                OpClass(Upper('numero_documento'), name='gin_trgm_ops'),
+                name='idx_huesped_doc_trgm',
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['tipo_documento', 'numero_documento'],
                 name='uniq_huesped_documento_por_tipo',
+            ),
+            models.CheckConstraint(
+                name='check_huesped_limite_credito_no_negativo',
+                condition=models.Q(limite_credito__gte=0),
             ),
         ]
 
