@@ -184,7 +184,8 @@ Crea 18 habitaciones, 5 huéspedes, configuración inicial y colores por defecto
 - [ ] `CORS_ALLOWED_ORIGINS` con el dominio real
 - [ ] Configurar HTTPS — la cookie pasará a `Secure=True` automáticamente
 - [ ] Cambiar `CACHES` de `LocMemCache` a Redis
-- [ ] Crear `frontend/.env` con `VITE_API_URL=https://tu-dominio.com/api`
+- [ ] Configurar almacenamiento externo de imágenes (Supabase Storage/S3) con `MEDIA_STORAGE_BACKEND=supabase` o `s3` y las variables `SUPABASE_STORAGE_BUCKET`, `SUPABASE_S3_ENDPOINT`, `SUPABASE_S3_ACCESS_KEY_ID` y `SUPABASE_S3_SECRET_ACCESS_KEY` (o las estándar `AWS_*`). Sin ellas se usa `backend/media/` local, que no persiste en producción.
+- [ ] Crear `frontend/.env` con `VITE_API_URL=https://tu-dominio.com/api` y `VITE_MEDIA_URL=https://tu-backend.com` (solo se usa para rutas locales `/media/`; las URLs absolutas de S3/Supabase se respetan tal cual)
 - [ ] Restringir acceso por IP (solo red interna del hotel)
 
 ---
@@ -202,6 +203,9 @@ python manage.py shell
 
 # Frontend — build de producción
 cd frontend && npm run build
+# En Linux/Vercel usa @sveltejs/adapter-vercel. En Windows local se usa
+# @sveltejs/adapter-node para evitar el EPERM de symlinks de adapter-vercel.
+# Se puede forzar con DEPLOY_ADAPTER=vercel o DEPLOY_ADAPTER=node.
 
 # Instalar nueva dependencia Python
 pip install nombre-paquete

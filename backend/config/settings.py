@@ -168,11 +168,134 @@ USE_THOUSAND_SEPARATOR = False
 
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+
+# --- ALMACENAMIENTO DE MEDIA (P2-5) ---
+# Por defecto se usa FileSystemStorage local (desarrollo). Si se configuran
+# las credenciales de S3/Supabase Storage se usa django-storages S3Storage.
 # El slash inicial es obligatorio: sin él, obj.imagen.url devuelve
-# "media/..." y el frontend concatena mal la URL (P2-5).
-MEDIA_URL = '/media/'
+# "media/..." y el frontend concatena mal la URL.
+MEDIA_URL = os.environ.get('MEDIA_URL', '/media/').strip() or '/media/'
+if not MEDIA_URL.startswith(('/', 'http://', 'https://')):
+    MEDIA_URL = f'/{MEDIA_URL}'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+AWS_ACCESS_KEY_ID = (
+    os.environ.get('AWS_ACCESS_KEY_ID')
+    or os.environ.get('SUPABASE_S3_ACCESS_KEY_ID')
+    or ''
+).strip()
+AWS_SECRET_ACCESS_KEY = (
+    os.environ.get('AWS_SECRET_ACCESS_KEY')
+    or os.environ.get('SUPABASE_S3_SECRET_ACCESS_KEY')
+    or ''
+).strip()
+SUPABASE_STORAGE_BUCKET = os.environ.get('SUPABASE_STORAGE_BUCKET', '').strip()
+AWS_STORAGE_BUCKET_NAME = (
+    os.environ.get('AWS_STORAGE_BUCKET_NAME') or SUPABASE_STORAGE_BUCKET
+).strip()
+SUPABASE_S3_ENDPOINT = os.environ.get('SUPABASE_S3_ENDPOINT', '').strip()
+AWS_S3_ENDPOINT_URL = (
+    os.environ.get('AWS_S3_ENDPOINT_URL') or SUPABASE_S3_ENDPOINT
+).strip()
+AWS_S3_REGION_NAME = (
+    os.environ.get('AWS_S3_REGION_NAME')
+    or os.environ.get('SUPABASE_REGION')
+    or ('us-east-1' if AWS_S3_ENDPOINT_URL else '')
+).strip()
+AWS_QUERYSTRING_AUTH = env_bool('AWS_QUERYSTRING_AUTH', False)
+AWS_S3_FILE_OVERWRITE = env_bool('AWS_S3_FILE_OVERWRITE', False)
+AWS_DEFAULT_ACL = None
+AWS_S3_OBJECT_PARAMETERS = {
+    'CacheControl': os.environ.get(
+        'AWS_S3_CACHE_CONTROL', 'public, max-age=31536000, immutable'
+    ),
+}
+_default_addressing = 'path' if (
+    SUPABASE_S3_ENDPOINT or 'supabase' in AWS_S3_ENDPOINT_URL.lower()
+) else ''
+AWS_S3_ADDRESSING_STYLE = (
+    os.environ.get('AWS_S3_ADDRESSING_STYLE', _default_addressing).strip() or None
+)
+AWS_S3_CUSTOM_DOMAIN = os.environ.get('AWS_S3_CUSTOM_DOMAIN', '').strip() or None
+
+_media_backend = os.environ.get('MEDIA_STORAGE_BACKEND', '').strip().lower()
+_s3_configurado = bool(
+    AWS_STORAGE_BUCKET_NAME and AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+)
+_hay_variables_s3 = any([
+    AWS_STORAGE_BUCKET_NAME,
+    AWS_ACCESS_KEY_ID,
+    AWS_SECRET_ACCESS_KEY,
+    AWS_S3_ENDPOINT_URL,
+    AWS_S3_CUSTOM_DOMAIN,
+])
+
+if _media_backend in ('s3', 'supabase'):
+    _usar_storage_externo = True
+    _faltantes_s3 = [
+        nombre
+        for nombre, valor in (
+            ('AWS_STORAGE_BUCKET_NAME/SUPABASE_STORAGE_BUCKET', AWS_STORAGE_BUCKET_NAME),
+            ('AWS_ACCESS_KEY_ID/SUPABASE_S3_ACCESS_KEY_ID', AWS_ACCESS_KEY_ID),
+            ('AWS_SECRET_ACCESS_KEY/SUPABASE_S3_SECRET_ACCESS_KEY', AWS_SECRET_ACCESS_KEY),
+        )
+        if not valor
+    ]
+    if _faltantes_s3:
+        raise ImproperlyConfigured(
+            'MEDIA_STORAGE_BACKEND requiere las variables: '
+            + ', '.join(_faltantes_s3)
+        )
+elif _media_backend == 'local':
+    _usar_storage_externo = False
+elif _s3_configurado:
+    _usar_storage_externo = True
+elif _hay_variables_s3:
+    raise ImproperlyConfigured(
+        'La configuración de S3/Supabase Storage está incompleta: faltan '
+        'credenciales o bucket. Define AWS_STORAGE_BUCKET_NAME (o '
+        'SUPABASE_STORAGE_BUCKET), AWS_ACCESS_KEY_ID y AWS_SECRET_ACCESS_KEY '
+        '(o las variantes SUPABASE_S3_*), o deja todas las variables vacías '
+        'para usar almacenamiento local.'
+    )
+else:
+    _usar_storage_externo = False
+
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
+
+if _usar_storage_externo:
+    try:
+        import storages  # noqa: F401
+    except ImportError as exc:  # pragma: no cover - depende del entorno
+        raise ImproperlyConfigured(
+            'El almacenamiento externo está configurado pero falta '
+            'django-storages[boto3] en las dependencias instaladas.'
+        ) from exc
+
+    STORAGES['default'] = {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': AWS_STORAGE_BUCKET_NAME,
+            'access_key': AWS_ACCESS_KEY_ID,
+            'secret_key': AWS_SECRET_ACCESS_KEY,
+            'endpoint_url': AWS_S3_ENDPOINT_URL or None,
+            'region_name': AWS_S3_REGION_NAME or None,
+            'default_acl': AWS_DEFAULT_ACL,
+            'querystring_auth': AWS_QUERYSTRING_AUTH,
+            'file_overwrite': AWS_S3_FILE_OVERWRITE,
+            'object_parameters': AWS_S3_OBJECT_PARAMETERS,
+            'signature_version': 's3v4',
+            'addressing_style': AWS_S3_ADDRESSING_STYLE,
+            'custom_domain': AWS_S3_CUSTOM_DOMAIN,
+        },
+    }
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

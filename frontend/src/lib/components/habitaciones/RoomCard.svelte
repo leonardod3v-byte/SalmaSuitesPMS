@@ -3,6 +3,7 @@
     import { toast } from '$lib/stores/toast';
     import { cambiarEstadoHabitacion } from '$lib/services/habitaciones';
     import type { Habitacion } from '$lib/types/habitacion';
+    import { resolverMediaUrl } from '$utils/media';
     import RoomStatusBadge from './RoomStatusBadge.svelte';
 
     let {
@@ -13,12 +14,9 @@
         onchange?: () => void;
     } = $props();
 
-    const MEDIA_URL = import.meta.env.VITE_MEDIA_URL ?? 'http://localhost:8000';
-
     const imagenSrc = $derived(
-        habitacion.imagen_url
-            ? `${MEDIA_URL}${habitacion.imagen_url}`
-            : 'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&q=80&w=600'
+        resolverMediaUrl(habitacion.imagen_url) ??
+            'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&q=80&w=600'
     );
 
     const precioFormateado = $derived(

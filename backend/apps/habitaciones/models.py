@@ -63,8 +63,18 @@ class Habitacion(models.Model):
 
     def clean(self):
         from django.core.exceptions import ValidationError
+
         if self.cantidad_camas and self.capacidad_maxima:
             if self.capacidad_maxima < self.cantidad_camas:
                 raise ValidationError({
                     'capacidad_maxima': 'La capacidad máxima no puede ser menor que la cantidad de camas.'
                 })
+
+        # Solo se valida el contenido si hay una imagen nueva sin guardar.
+        if self.imagen and not getattr(self.imagen, '_committed', True):
+            from .validators import validar_imagen_habitacion
+
+            try:
+                validar_imagen_habitacion(self.imagen)
+            except ValidationError as exc:
+                raise ValidationError({'imagen': exc.messages})

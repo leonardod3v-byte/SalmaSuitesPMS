@@ -1,6 +1,9 @@
-from rest_framework import serializers
-from .models import Habitacion
 import re
+
+from rest_framework import serializers
+
+from .models import Habitacion
+from .validators import validar_imagen_habitacion
 
 
 class HabitacionSerializer(serializers.ModelSerializer):
@@ -81,6 +84,11 @@ class HabitacionSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 f"Estado no válido. Opciones: {', '.join(estados_validos)}."
             )
+        return value
+
+    def validate_imagen(self, value):
+        if value is not None:
+            validar_imagen_habitacion(value)
         return value
 
     def validate(self, data):

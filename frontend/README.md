@@ -37,6 +37,12 @@ To create a production version of your app:
 npm run build
 ```
 
+> **Windows note:** `@sveltejs/adapter-vercel` creates symlinks during build and
+> can fail with `EPERM` on Windows without Developer Mode/symlink permissions.
+> `svelte.config.js` automatically uses `@sveltejs/adapter-node` for local
+> Windows builds (`build/`) while Vercel/Linux keeps using `adapter-vercel`.
+> Force either target with `DEPLOY_ADAPTER=vercel` or `DEPLOY_ADAPTER=node`.
+
 You can preview the production build with `npm run preview`.
 
 > To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.

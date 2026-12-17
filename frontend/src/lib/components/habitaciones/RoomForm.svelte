@@ -8,6 +8,10 @@
     import { getCsrfToken } from '$lib/services/api';
     import { fetchHabitacion } from '$lib/services/habitaciones';
     import type { Habitacion } from '$lib/types/habitacion';
+    import { resolverMediaUrl } from '$utils/media';
+
+    const MAX_IMAGEN_BYTES = 5 * 1024 * 1024;
+    const TIPOS_IMAGEN_PERMITIDOS = ['image/jpeg', 'image/png', 'image/webp'];
 
     let {
         id = null,
@@ -64,7 +68,7 @@
                 precio_empresa = data.precio_empresa ? Number(data.precio_empresa) : '';
                 estado = data.estado;
                 notas = data.notas || '';
-                imagenActual = data.imagen_url || null;
+                imagenActual = resolverMediaUrl(data.imagen_url);
             } catch (e: any) {
                 error = e.message || 'Error al cargar habitación';
             }
@@ -166,7 +170,20 @@
         const input = e.target as HTMLInputElement;
         const file = input.files?.[0] ?? null;
         revocarPreview();
+        error = '';
         if (file) {
+            if (!TIPOS_IMAGEN_PERMITIDOS.includes(file.type)) {
+                error = 'Formato no permitido. Usa una imagen JPG, PNG o WebP.';
+                imagenFile = null;
+                input.value = '';
+                return;
+            }
+            if (file.size > MAX_IMAGEN_BYTES) {
+                error = 'La imagen supera el tamaño máximo permitido de 5 MB.';
+                imagenFile = null;
+                input.value = '';
+                return;
+            }
             imagenFile = file;
             imagenPreview = URL.createObjectURL(file);
         } else {
@@ -218,7 +235,7 @@
         <input
             bind:this={fileInput}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             onchange={handleImagen}
             class="w-full text-sm text-hotel-text-secondary file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-[10px] file:font-bold file:uppercase file:tracking-wider file:bg-hotel-gold file:text-hotel-bg hover:file:bg-hotel-gold-light file:transition-colors file:cursor-pointer"
         />
