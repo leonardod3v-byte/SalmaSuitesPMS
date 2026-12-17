@@ -6,7 +6,9 @@
     import Button from '$components/ui/Button.svelte';
     import Loading from '$components/ui/Loading.svelte';
     import Icon from '$components/ui/Icons.svelte';
-    import { fetchDiario, confirmarCierre } from '$lib/services/reportes';
+    import Modal from '$components/ui/Modal.svelte';
+    import Textarea from '$components/ui/Textarea.svelte';
+    import { fetchDiario, confirmarCierre, reabrirCaja as reabrirCajaApi } from '$lib/services/reportes';
     import { abrirBlobEnPestana } from '$utils/blob';
     import type { ResumenDiario } from '$lib/types/reporte';
 
@@ -15,6 +17,10 @@
     let cargando = $state(false);
     let error = $state('');
     let cerrando = $state(false);
+    let mostrarReabrir = $state(false);
+    let motivoReabrir = $state('');
+    let errorReabrir = $state('');
+    let reabriendo = $state(false);
 
     async function cargar() {
         cargando = true;
@@ -39,6 +45,33 @@
             toast.error(e.message);
         } finally {
             cerrando = false;
+        }
+    }
+
+    function abrirModalReabrir() {
+        motivoReabrir = '';
+        errorReabrir = '';
+        mostrarReabrir = true;
+    }
+
+    async function reabrirCaja() {
+        if (!motivoReabrir.trim()) {
+            errorReabrir = 'El motivo de reapertura es obligatorio.';
+            return;
+        }
+        reabriendo = true;
+        errorReabrir = '';
+        try {
+            await reabrirCajaApi(fecha, motivoReabrir.trim());
+            toast.success('Caja reabierta correctamente.');
+            mostrarReabrir = false;
+            motivoReabrir = '';
+            await cargar();
+        } catch (e: any) {
+            errorReabrir = e.message || 'Error al reabrir la caja.';
+            toast.error(errorReabrir);
+        } finally {
+            reabriendo = false;
         }
     }
 
@@ -112,6 +145,13 @@
                     <Button variant="danger" size="md" onclick={cerrarCaja} loading={cerrando}>
                         <span class="flex items-center gap-1.5">
                             <Icon name="lock" class="w-4 h-4" /> Cerrar Caja
+                        </span>
+                    </Button>
+                {/if}
+                {#if auth.isAdmin && datos.cerrado}
+                    <Button variant="secondary" size="md" onclick={abrirModalReabrir}>
+                        <span class="flex items-center gap-1.5">
+                            <Icon name="unlock" class="w-4 h-4" /> Reabrir Caja
                         </span>
                     </Button>
                 {/if}
@@ -220,5 +260,44 @@
                 </table>
             </div>
         </div>
+    {/if}
+
+    {#if mostrarReabrir}
+        <Modal
+            title="Reabrir caja"
+            subtitle="Esta acción quedará registrada en la bitácora"
+            maxWidth="max-w-lg"
+            onclose={() => { if (!reabriendo) mostrarReabrir = false; }}
+        >
+            <form
+                onsubmit={(e) => { e.preventDefault(); reabrirCaja(); }}
+                class="space-y-4"
+            >
+                <p class="text-sm text-hotel-text-secondary">
+                    Se eliminará el cierre vigente de la fecha seleccionada y la jornada
+                    volverá a aceptar pagos. Indica el motivo para la auditoría.
+                </p>
+                <Textarea
+                    label="Motivo de reapertura"
+                    required
+                    rows={3}
+                    placeholder="Ej: Error en el conteo de efectivo..."
+                    bind:value={motivoReabrir}
+                    error={errorReabrir}
+                />
+                <div class="flex justify-end gap-2">
+                    <Button
+                        variant="secondary"
+                        disabled={reabriendo}
+                        onclick={() => mostrarReabrir = false}
+                    >
+                        Cancelar
+                    </Button>
+                    <Button type="submit" variant="danger" loading={reabriendo}>
+                        Reabrir caja
+                    </Button>
+                </div>
+            </form>
+        </Modal>
     {/if}
 </div>

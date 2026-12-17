@@ -3,9 +3,10 @@
     import Tabs from '$components/ui/Tabs.svelte';
     import CierreCaja from '$components/reportes/CierreCaja.svelte';
     import IngresosChart from '$components/reportes/IngresosChart.svelte';
+    import EstadoCuentaEmpresas from '$components/reportes/EstadoCuentaEmpresas.svelte';
     import Icon from '$components/ui/Icons.svelte';
 
-    let vista = $state<'diario' | 'ingresos'>('diario');
+    let vista = $state<'diario' | 'ingresos' | 'empresas'>('diario');
 </script>
 
 <svelte:head>
@@ -20,15 +21,18 @@
             tabs={[
                 { key: 'diario', label: 'Cierre Diario' },
                 { key: 'ingresos', label: 'Ingresos por Período' },
+                { key: 'empresas', label: 'Estado de Cuenta Empresas' },
             ]}
             active={vista}
-            onchange={(k: string) => vista = k as 'diario' | 'ingresos'}
+            onchange={(k: string) => vista = k as 'diario' | 'ingresos' | 'empresas'}
         />
     </div>
 
     {#if vista === 'diario'}
         <CierreCaja />
-    {:else}
+    {:else if vista === 'ingresos'}
         <IngresosChart />
+    {:else}
+        <EstadoCuentaEmpresas />
     {/if}
 </div>

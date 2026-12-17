@@ -9,6 +9,7 @@
     import Icon from '$components/ui/Icons.svelte';
     import NuevoHuespedRapido from './NuevoHuespedRapido.svelte';
     import { createReservacion } from '$lib/services/reservaciones';
+    import { nuevoIdempotencyKey } from '$lib/services/api';
     import { fetchDiario } from '$lib/services/reportes';
     import { fetchHuespedes, checkDisponibilidad } from '$lib/services/huespedes';
     import { fetchEmpresas } from '$lib/services/empresas';
@@ -77,6 +78,8 @@
     let requiereFactura = $state(false);
 
     let cajaCerrada = $state(false);
+    // Se conserva durante los reintentos de esta misma reserva (P0-6).
+    let idempotencyKey = $state(nuevoIdempotencyKey());
 
     let noches = $derived(Math.max(0, (new Date(fechaSalida).getTime() - new Date(fechaEntrada).getTime()) / 86400000));
     let bloqueadoPorCaja = $derived(cajaCerrada && modalidadPago !== 'Crédito');
@@ -230,7 +233,7 @@
                 numero_referencia_inicial: numeroReferencia,
                 monto_abonado: modalidadPago === 'Abono' ? montoAbonado : 0,
             };
-            await createReservacion(payload);
+            await createReservacion(payload, idempotencyKey);
             toast.success('Reservación creada correctamente.');
             onclose();
         } catch (e: any) {

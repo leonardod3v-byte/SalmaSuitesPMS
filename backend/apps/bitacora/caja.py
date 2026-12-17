@@ -32,7 +32,12 @@ def normalizar_fecha(fecha=None) -> date:
 
 
 def caja_cerrada(fecha=None) -> bool:
-    """Indica si ya existe un cierre de caja para la fecha indicada."""
+    """Indica si la jornada indicada tiene un cierre de caja vigente.
+
+    La reapertura elimina el registro de cierre dentro de una transacción con
+    lock; desde ese momento la jornada vuelve a considerarse abierta y la
+    validación de pagos es consistente sin banderas intermedias.
+    """
     return CierreCaja.objects.filter(fecha=normalizar_fecha(fecha)).exists()
 
 

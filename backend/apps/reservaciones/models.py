@@ -69,6 +69,17 @@ class Reservacion(models.Model):
         max_length=20, blank=True,
         help_text="RIF de la empresa snapshot al crear la reserva"
     )
+    # P0-6: idempotencia del alta de reservas (POST /api/reservaciones/).
+    # La clave es única globalmente y el hash del payload canónico impide
+    # devolver una reserva distinta si el cliente reutiliza la clave.
+    idempotency_key = models.CharField(
+        max_length=64, null=True, blank=True, editable=False,
+        help_text='Clave de idempotencia enviada por el cliente (Idempotency-Key).',
+    )
+    idempotency_payload_hash = models.CharField(
+        max_length=64, blank=True, default='', editable=False,
+        help_text='Hash del payload canónico asociado a idempotency_key.',
+    )
 
     class Meta:
         db_table = 'reservaciones'
@@ -83,6 +94,11 @@ class Reservacion(models.Model):
             ),
         ]
         constraints = [
+            models.UniqueConstraint(
+                fields=['idempotency_key'],
+                condition=Q(idempotency_key__isnull=False),
+                name='uniq_reservacion_idempotency_key',
+            ),
             CheckConstraint(
                 name='check_fecha_salida_gt_entrada',
                 condition=~Q(fecha_salida__lte=F('fecha_entrada')),

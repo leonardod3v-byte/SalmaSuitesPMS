@@ -146,6 +146,10 @@ class ReservacionCreateSerializer(serializers.Serializer):
         default=Decimal('0.00'),
         min_value=Decimal('0.00'),
     )
+    # Alternativa al header ``Idempotency-Key``; el header tiene prioridad.
+    idempotency_key = serializers.CharField(
+        required=False, allow_blank=True, max_length=64, default=''
+    )
 
     def validate(self, attrs):
         if attrs['fecha_entrada'] >= attrs['fecha_salida']:

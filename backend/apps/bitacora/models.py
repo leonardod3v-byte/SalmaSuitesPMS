@@ -13,6 +13,8 @@ class ActividadLog(models.Model):
         ('Reembolso', 'Reembolso'),
         ('No‑show', 'No‑show'),
         ('Actualización de huésped', 'Actualización de huésped'),
+        ('Cierre de caja', 'Cierre de caja'),
+        ('Reapertura de caja', 'Reapertura de caja'),
         ('Otra', 'Otra'),
     ]
 

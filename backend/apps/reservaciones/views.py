@@ -65,12 +65,27 @@ def lista_reservaciones(request):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+        datos = dict(serializer.validated_data)
+        body_key = datos.pop('idempotency_key', None)
+        idempotency_key = (
+            request.headers.get('Idempotency-Key')
+            or body_key
+            or None
+        )
         try:
             reserva = services.crear_reservacion(
-                **serializer.validated_data,
+                **datos,
                 usuario=request.user,
+                idempotency_key=idempotency_key,
             )
-            return Response(ReservacionSerializer(reserva).data, status=status.HTTP_201_CREATED)
+            replay = getattr(reserva, 'idempotent_replay', False)
+            respuesta = Response(
+                ReservacionSerializer(reserva).data,
+                status=status.HTTP_200_OK if replay else status.HTTP_201_CREATED,
+            )
+            if replay:
+                respuesta['Idempotent-Replayed'] = 'true'
+            return respuesta
         except ValidationError as e:
             detalle = mensaje_error_validacion(e)
             return Response({'error': detalle}, status=status.HTTP_400_BAD_REQUEST)

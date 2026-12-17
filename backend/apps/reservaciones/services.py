@@ -1,5 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+import hashlib
+import json
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
@@ -52,6 +54,78 @@ def _buscar_pago_idempotente(reservacion_id, idempotency_key):
         id_reservacion_id=reservacion_id,
         idempotency_key=idempotency_key,
     ).first()
+
+
+def _buscar_reservacion_idempotente(idempotency_key):
+    if not idempotency_key:
+        return None
+    return (
+        Reservacion.objects
+        .select_related('id_empresa', 'id_habitacion', 'id_huesped_titular__ocupacion')
+        .filter(idempotency_key=idempotency_key)
+        .first()
+    )
+
+
+def _fecha_iso(valor):
+    if isinstance(valor, datetime):
+        return valor.date().isoformat()
+    if isinstance(valor, date):
+        return valor.isoformat()
+    return str(valor)
+
+
+def _hash_payload_reservacion(
+    id_huesped_titular,
+    id_habitacion,
+    id_empresa,
+    fecha_entrada,
+    fecha_salida,
+    modalidad_pago,
+    requiere_factura,
+    acompanantes,
+    metodo_pago_inicial,
+    numero_referencia_inicial,
+    monto_abonado,
+):
+    """Hash canónico del alta para validar reintentos con la misma clave."""
+    if id_empresa in ('', None):
+        empresa_val = None
+    else:
+        try:
+            empresa_val = int(id_empresa)
+        except (TypeError, ValueError):
+            empresa_val = str(id_empresa)
+
+    try:
+        acompanantes_val = sorted({int(a) for a in (acompanantes or [])})
+    except (TypeError, ValueError):
+        acompanantes_val = sorted(str(a) for a in (acompanantes or []))
+
+    payload = {
+        'titular': str(id_huesped_titular),
+        'habitacion': str(id_habitacion),
+        'empresa': empresa_val,
+        'fecha_entrada': _fecha_iso(fecha_entrada),
+        'fecha_salida': _fecha_iso(fecha_salida),
+        'modalidad_pago': modalidad_pago,
+        'requiere_factura': bool(requiere_factura),
+        'acompanantes': acompanantes_val,
+        'metodo_pago_inicial': metodo_pago_inicial or None,
+        'numero_referencia_inicial': numero_referencia_inicial or '',
+        'monto_abonado': str(monto_abonado.quantize(Decimal('0.01'))),
+    }
+    bruto = json.dumps(payload, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(bruto.encode('utf-8')).hexdigest()
+
+
+def _replay_reservacion(reserva, payload_hash):
+    if reserva.idempotency_payload_hash != payload_hash:
+        raise ValidationError(
+            'La clave de idempotencia ya fue utilizada con una reservación diferente.'
+        )
+    reserva.idempotent_replay = True
+    return reserva
 
 
 def _replay_pago(pago, monto, metodo_pago, numero_referencia):
@@ -225,7 +299,8 @@ def _calcular_totales(reservacion, calcular_consumos=False):
         reservacion.monto_total_consumos = Decimal('0.00')
 
     reservacion.monto_total_final = reservacion.total_habitacion + reservacion.monto_total_consumos
-    reservacion.saldo_pendiente = reservacion.monto_total_final - reservacion.monto_pagado
+    saldo = reservacion.monto_total_final - reservacion.monto_pagado
+    reservacion.saldo_pendiente = max(Decimal('0.00'), saldo)
 
 
 def _validar_solapamiento(habitacion_id, fecha_entrada, fecha_salida, excluir_reserva=None):
@@ -285,6 +360,7 @@ def crear_reservacion(
     numero_referencia_inicial='',
     monto_abonado=Decimal('0.00'),
     usuario=None,
+    idempotency_key=None,
 ):
     monto_abonado = _to_decimal_validado(monto_abonado or 0, 'El monto abonado')
     if monto_abonado < 0:
@@ -298,6 +374,24 @@ def crear_reservacion(
     elif modalidad_pago == 'Contado':
         # En contado el pago es por el total; el abono no aplica.
         monto_abonado = Decimal('0.00')
+
+    idempotency_key = _normalizar_idempotency_key(idempotency_key)
+    payload_hash = _hash_payload_reservacion(
+        id_huesped_titular=id_huesped_titular,
+        id_habitacion=id_habitacion,
+        id_empresa=id_empresa,
+        fecha_entrada=fecha_entrada,
+        fecha_salida=fecha_salida,
+        modalidad_pago=modalidad_pago,
+        requiere_factura=requiere_factura,
+        acompanantes=acompanantes,
+        metodo_pago_inicial=metodo_pago_inicial,
+        numero_referencia_inicial=numero_referencia_inicial,
+        monto_abonado=monto_abonado,
+    )
+    existente = _buscar_reservacion_idempotente(idempotency_key)
+    if existente is not None:
+        return _replay_reservacion(existente, payload_hash)
 
     try:
         titular = Huesped.objects.select_related('ocupacion').get(pk=id_huesped_titular)
@@ -388,10 +482,24 @@ def crear_reservacion(
         es_tarifa_empresa=es_tarifa_empresa,
         empresa_nombre_snapshot=empresa_nombre_snapshot,
         empresa_rif_snapshot=empresa_rif_snapshot,
+        idempotency_key=idempotency_key,
+        idempotency_payload_hash=payload_hash if idempotency_key else '',
     )
 
     _calcular_totales(reserva, calcular_consumos=False)
-    reserva.save()
+    if idempotency_key:
+        try:
+            with transaction.atomic():
+                reserva.save()
+        except IntegrityError:
+            # Dos reintentos concurrentes con la misma clave: la restricción
+            # única decide cuál insertó; el perdedor devuelve la reserva ganadora.
+            existente = _buscar_reservacion_idempotente(idempotency_key)
+            if existente is not None:
+                return _replay_reservacion(existente, payload_hash)
+            raise
+    else:
+        reserva.save()
 
     # Insertar titular en tabla intermedia
     ReservacionHuespedes.objects.create(
@@ -433,6 +541,7 @@ def crear_reservacion(
                 metodo_pago_inicial,
                 numero_referencia_inicial,
                 usuario,
+                idempotency_key=idempotency_key,
             )
         reserva.monto_pagado = reserva.total_habitacion
         reserva.saldo_pendiente = Decimal('0.00')
@@ -446,11 +555,14 @@ def crear_reservacion(
                 metodo_pago_inicial,
                 numero_referencia_inicial,
                 usuario,
+                idempotency_key=idempotency_key,
             )
             reserva.monto_pagado = monto_abonado
         else:
             reserva.monto_pagado = Decimal('0.00')
-        reserva.saldo_pendiente = reserva.total_habitacion - reserva.monto_pagado
+        reserva.saldo_pendiente = max(
+            Decimal('0.00'), reserva.total_habitacion - reserva.monto_pagado
+        )
         reserva.metodo_pago_inicial = metodo_pago_inicial
         reserva.numero_referencia_inicial = numero_referencia_inicial
     elif modalidad_pago == 'Crédito':
@@ -700,7 +812,9 @@ def registrar_pago_extra(
             return pago
 
         reserva.monto_pagado = (reserva.monto_pagado or Decimal('0.00')) + monto
-        reserva.saldo_pendiente = reserva.monto_total_final - reserva.monto_pagado
+        reserva.saldo_pendiente = max(
+            Decimal('0.00'), reserva.monto_total_final - reserva.monto_pagado
+        )
         reserva.save(update_fields=['monto_pagado', 'saldo_pendiente'])
         registrar_actividad(
             'Pago',

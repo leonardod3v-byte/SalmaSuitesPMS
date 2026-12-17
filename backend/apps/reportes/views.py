@@ -8,7 +8,11 @@ from django.utils import timezone
 from datetime import date, timedelta
 
 from . import services
-from .serializers import ResumenDiarioSerializer, IngresoPeriodoSerializer
+from .serializers import (
+    EstadoCuentaEmpresasSerializer,
+    IngresoPeriodoSerializer,
+    ResumenDiarioSerializer,
+)
 from .pdf_services import generar_hoja_huesped, generar_registro_reservaciones_semanal, generar_cierre_caja_pdf
 from apps.reservaciones.models import Reservacion
 
@@ -56,6 +60,36 @@ def ingresos_periodo(request):
     metodo = request.query_params.get('metodo')
     data = services.obtener_ingresos_por_periodo(inicio, fin, metodo=metodo)
     serializer = IngresoPeriodoSerializer(data, many=True)
+    return Response(serializer.data)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def estado_cuenta_empresas(request):
+    solo_raw = request.query_params.get('solo_con_saldo', '1').strip().lower()
+    solo_con_saldo = solo_raw not in ('0', 'false', 'no')
+
+    id_empresa_raw = request.query_params.get('id_empresa')
+    id_empresa = None
+    if id_empresa_raw not in (None, ''):
+        try:
+            id_empresa = int(id_empresa_raw)
+        except (TypeError, ValueError):
+            return Response(
+                {'error': 'id_empresa debe ser un número entero.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if id_empresa < 1:
+            return Response(
+                {'error': 'id_empresa debe ser mayor o igual a 1.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    data = services.obtener_estado_cuenta_empresas(
+        solo_con_saldo=solo_con_saldo,
+        id_empresa=id_empresa,
+    )
+    serializer = EstadoCuentaEmpresasSerializer(data)
     return Response(serializer.data)
 
 

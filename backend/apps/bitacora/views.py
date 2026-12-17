@@ -46,6 +46,56 @@ def cierres_caja(request):
         except ValidationError as e:
             return Response({'error': mensaje_error_validacion(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def reabrir_cierre(request, fecha=None):
+    """Reabre un cierre de caja. Solo admin y con motivo obligatorio (NH-2)."""
+    if request.user.role != 'admin':
+        return Response(
+            {'error': 'Solo el administrador puede reabrir la caja.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    fecha_raw = fecha if fecha is not None else request.data.get('fecha')
+    if not fecha_raw:
+        return Response(
+            {'error': 'Fecha requerida (YYYY-MM-DD).'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        fecha_obj = date.fromisoformat(str(fecha_raw))
+    except ValueError:
+        return Response(
+            {'error': 'Formato de fecha inválido. Use YYYY-MM-DD.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    motivo = request.data.get('motivo')
+    if not isinstance(motivo, str) or not motivo.strip():
+        return Response(
+            {'error': 'El motivo de reapertura es obligatorio.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    try:
+        resultado = services.reabrir_cierre_caja(fecha_obj, request.user, motivo)
+    except ValidationError as e:
+        return Response(
+            {'error': mensaje_error_validacion(e)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    return Response({
+        'fecha': resultado['fecha'].isoformat(),
+        'cierre_id': resultado['cierre_id'],
+        'motivo': resultado['motivo'],
+        'reabierto': True,
+        'cerrado': False,
+        'totales_revertidos': {
+            k: str(v) for k, v in resultado['totales_revertidos'].items()
+        },
+    })
+
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def detalle_cierre(request, fecha):

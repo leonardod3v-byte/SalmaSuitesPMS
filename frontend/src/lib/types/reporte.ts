@@ -24,3 +24,38 @@ export interface IngresoPeriodo {
     tarjeta: string;
     pago_movil: string;
 }
+
+export interface TotalesEstadoCuentaEmpresas {
+    cantidad_reservas: number;
+    monto_total_final: string;
+    monto_pagado: string;
+    saldo_pendiente: string;
+}
+
+export interface ReservaEstadoCuentaEmpresa {
+    id: number;
+    estado: string;
+    modalidad_pago: string;
+    fecha_entrada: string;
+    fecha_salida: string;
+    huesped: string;
+    monto_total_final: string;
+    monto_pagado: string;
+    saldo_pendiente: string;
+}
+
+export interface GrupoEstadoCuentaEmpresa {
+    id_empresa: number | null;
+    nombre: string;
+    rif: string;
+    cantidad_reservas: number;
+    monto_total_final: string;
+    monto_pagado: string;
+    saldo_pendiente: string;
+    reservas: ReservaEstadoCuentaEmpresa[];
+}
+
+export interface EstadoCuentaEmpresas {
+    totales: TotalesEstadoCuentaEmpresas;
+    empresas: GrupoEstadoCuentaEmpresa[];
+}

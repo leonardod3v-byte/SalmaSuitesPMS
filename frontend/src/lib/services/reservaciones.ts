@@ -24,9 +24,10 @@ export function fetchReservacion(id: number): Promise<Reservacion> {
     return apiFetch<Reservacion>(`/reservaciones/${id}/`);
 }
 
-export function createReservacion(data: any): Promise<Reservacion> {
+export function createReservacion(data: any, idempotencyKey?: string): Promise<Reservacion> {
     return apiFetch<Reservacion>('/reservaciones/', {
         method: 'POST',
+        headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
         body: JSON.stringify(data),
     });
 }
