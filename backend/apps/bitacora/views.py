@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from apps.utils import mensaje_error_validacion, parsear_limite
+from apps.usuarios.permissions import CanManageBitacora
 
 from .serializers import ActividadLogSerializer, CierreCajaSerializer
 from . import services
@@ -21,16 +22,13 @@ def lista_actividades(request):
     return Response(serializer.data)
 
 @api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageBitacora])
 def cierres_caja(request):
     if request.method == 'GET':
         cierres = services.listar_cierres()
         serializer = CierreCajaSerializer(cierres, many=True)
         return Response(serializer.data)
     elif request.method == 'POST':
-        # Solo admin puede cerrar caja (se valida en el permiso o en la vista)
-        if request.user.role != 'admin':
-            return Response({'error': 'Solo el administrador puede cerrar caja.'}, status=status.HTTP_403_FORBIDDEN)
         fecha_str = request.data.get('fecha')
         if not fecha_str:
             return Response({'error': 'Fecha requerida (YYYY-MM-DD).'}, status=status.HTTP_400_BAD_REQUEST)
@@ -47,15 +45,9 @@ def cierres_caja(request):
             return Response({'error': mensaje_error_validacion(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageBitacora])
 def reabrir_cierre(request, fecha=None):
     """Reabre un cierre de caja. Solo admin y con motivo obligatorio (NH-2)."""
-    if request.user.role != 'admin':
-        return Response(
-            {'error': 'Solo el administrador puede reabrir la caja.'},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
     fecha_raw = fecha if fecha is not None else request.data.get('fecha')
     if not fecha_raw:
         return Response(

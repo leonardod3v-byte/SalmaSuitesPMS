@@ -5,11 +5,13 @@ from rest_framework import status
 from django.shortcuts import get_object_or_404
 from django.db.models import Q
 from apps.utils import parsear_limite
+from apps.usuarios.permissions import CanManageEmpresas
+
 from .models import Empresa
 from .serializers import EmpresaSerializer
 
 @api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageEmpresas])
 def lista_empresas(request):
     if request.method == 'GET':
         qs = Empresa.objects.filter(activo=True).order_by('nombre', 'id')
@@ -33,7 +35,7 @@ def lista_empresas(request):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 @api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageEmpresas])
 def detalle_empresa(request, pk):
     empresa = get_object_or_404(Empresa, pk=pk)
 

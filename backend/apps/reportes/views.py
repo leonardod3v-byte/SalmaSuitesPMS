@@ -15,9 +15,10 @@ from .serializers import (
 )
 from .pdf_services import generar_hoja_huesped, generar_registro_reservaciones_semanal, generar_cierre_caja_pdf
 from apps.reservaciones.models import Reservacion
+from apps.usuarios.permissions import CanViewReportes
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanViewReportes])
 def detalle_diario(request):
     fecha_str = request.query_params.get('fecha')
     if not fecha_str:

@@ -6,6 +6,7 @@ from django.shortcuts import get_object_or_404
 from django.core.exceptions import ValidationError
 
 from apps.utils import mensaje_error_validacion, parsear_limite
+from apps.usuarios.permissions import CanManageInventario
 
 from .models import Producto
 from .serializers import (
@@ -20,7 +21,7 @@ from . import services
 # Productos -------------------------------------------------------
 
 @api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageInventario])
 def productos_lista(request):
     if request.method == 'GET':
         categoria = request.query_params.get('categoria')
@@ -41,7 +42,7 @@ def productos_lista(request):
 
 
 @api_view(['GET', 'PUT', 'PATCH', 'DELETE'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageInventario])
 def producto_detalle(request, pk):
     producto = get_object_or_404(Producto, pk=pk)
 
@@ -68,11 +69,8 @@ def producto_detalle(request, pk):
 # Movimientos -----------------------------------------------------
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageInventario])
 def movimientos_lista(request):
-    # Solo admin puede ver movimientos
-    if request.user.role != 'admin':
-        return Response({'error': 'Acceso denegado.'}, status=status.HTTP_403_FORBIDDEN)
     producto_id = request.query_params.get('producto_id')
     movimientos = services.listar_movimientos(producto_id=producto_id)
     limite = parsear_limite(request, default=200, maximo=1000)
@@ -81,10 +79,8 @@ def movimientos_lista(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageInventario])
 def registrar_entrada_view(request):
-    if request.user.role != 'admin':
-        return Response({'error': 'Solo el administrador puede registrar entradas.'}, status=status.HTTP_403_FORBIDDEN)
     serializer = EntradaSerializer(data=request.data)
     if serializer.is_valid():
         try:
@@ -103,10 +99,8 @@ def registrar_entrada_view(request):
 
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageInventario])
 def registrar_ajuste_view(request):
-    if request.user.role != 'admin':
-        return Response({'error': 'Solo el administrador puede realizar ajustes.'}, status=status.HTTP_403_FORBIDDEN)
     serializer = AjusteSerializer(data=request.data)
     if serializer.is_valid():
         try:
@@ -127,10 +121,7 @@ def registrar_ajuste_view(request):
 # Alertas ---------------------------------------------------------
 
 @api_view(['GET'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageInventario])
 def productos_bajos_count(request):
-    # Solo admin, pero si se llama desde el dashboard y el recepcionista no debería verlo, se protege
-    if request.user.role != 'admin':
-        return Response({'error': 'Acceso denegado.'}, status=status.HTTP_403_FORBIDDEN)
     count = services.productos_bajos()
     return Response({'productos_bajos': count})

@@ -1,0 +1,533 @@
+warning: in the working copy of 'backend/apps/configuracion/views.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/apps/usuarios/middleware.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/apps/usuarios/views.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/src/lib/services/api.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/src/lib/stores/auth.svelte.ts', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/backend/apps/bitacora/views.py b/backend/apps/bitacora/views.py[m
+[1mindex bb7a339..3364e6a 100644[m
+[1m--- a/backend/apps/bitacora/views.py[m
+[1m+++ b/backend/apps/bitacora/views.py[m
+[36m@@ -8,6 +8,7 @@[m [mfrom rest_framework.response import Response[m
+ from rest_framework import status[m
+ [m
+ from apps.utils import mensaje_error_validacion, parsear_limite[m
+[32m+[m[32mfrom apps.usuarios.permissions import CanManageBitacora[m
+ [m
+ from .serializers import ActividadLogSerializer, CierreCajaSerializer[m
+ from . import services[m
+[36m@@ -21,16 +22,13 @@[m [mdef lista_actividades(request):[m
+     return Response(serializer.data)[m
+ [m
+ @api_view(['GET', 'POST'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageBitacora])[m
+ def cierres_caja(request):[m
+     if request.method == 'GET':[m
+         cierres = services.listar_cierres()[m
+         serializer = CierreCajaSerializer(cierres, many=True)[m
+         return Response(serializer.data)[m
+     elif request.method == 'POST':[m
+[31m-        # Solo admin puede cerrar caja (se valida en el permiso o en la vista)[m
+[31m-        if request.user.role != 'admin':[m
+[31m-            return Response({'error': 'Solo el administrador puede cerrar caja.'}, status=status.HTTP_403_FORBIDDEN)[m
+         fecha_str = request.data.get('fecha')[m
+         if not fecha_str:[m
+             return Response({'error': 'Fecha requerida (YYYY-MM-DD).'}, status=status.HTTP_400_BAD_REQUEST)[m
+[36m@@ -47,15 +45,9 @@[m [mdef cierres_caja(request):[m
+             return Response({'error': mensaje_error_validacion(e)}, status=status.HTTP_400_BAD_REQUEST)[m
+ [m
+ @api_view(['POST'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageBitacora])[m
+ def reabrir_cierre(request, fecha=None):[m
+     """Reabre un cierre de caja. Solo admin y con motivo obligatorio (NH-2)."""[m
+[31m-    if request.user.role != 'admin':[m
+[31m-        return Response([m
+[31m-            {'error': 'Solo el administrador puede reabrir la caja.'},[m
+[31m-            status=status.HTTP_403_FORBIDDEN,[m
+[31m-        )[m
+[31m-[m
+     fecha_raw = fecha if fecha is not None else request.data.get('fecha')[m
+     if not fecha_raw:[m
+         return Response([m
+[1mdiff --git a/backend/apps/configuracion/views.py b/backend/apps/configuracion/views.py[m
+[1mindex 6f90b98..0c53bf9 100644[m
+[1m--- a/backend/apps/configuracion/views.py[m
+[1m+++ b/backend/apps/configuracion/views.py[m
+[36m@@ -2,6 +2,7 @@[m [mfrom django.core.cache import cache[m
+ from rest_framework.permissions import IsAuthenticated[m
+ from rest_framework import viewsets[m
+ from rest_framework.response import Response[m
+[32m+[m[32mfrom apps.usuarios.permissions import CanManageConfiguracion[m
+ [m
+ from apps.cache_utils import KEY_OCUPACIONES, TTL_CATALOGOS[m
+ [m
+[36m@@ -12,7 +13,7 @@[m [mfrom .serializers import OcupacionSerializer[m
+ class OcupacionViewSet(viewsets.ModelViewSet):[m
+     queryset = Ocupacion.objects.all().order_by('nombre')[m
+     serializer_class = OcupacionSerializer[m
+[31m-    permission_classes = [IsAuthenticated][m
+[32m+[m[32m    permission_classes = [IsAuthenticated, CanManageConfiguracion][m
+     pagination_class = None[m
+ [m
+     def list(self, request, *args, **kwargs):[m
+[1mdiff --git a/backend/apps/empresas/views.py b/backend/apps/empresas/views.py[m
+[1mindex 45ff5b2..319b97b 100644[m
+[1m--- a/backend/apps/empresas/views.py[m
+[1m+++ b/backend/apps/empresas/views.py[m
+[36m@@ -5,11 +5,13 @@[m [mfrom rest_framework import status[m
+ from django.shortcuts import get_object_or_404[m
+ from django.db.models import Q[m
+ from apps.utils import parsear_limite[m
+[32m+[m[32mfrom apps.usuarios.permissions import CanManageEmpresas[m
+[32m+[m
+ from .models import Empresa[m
+ from .serializers import EmpresaSerializer[m
+ [m
+ @api_view(['GET', 'POST'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageEmpresas])[m
+ def lista_empresas(request):[m
+     if request.method == 'GET':[m
+         qs = Empresa.objects.filter(activo=True).order_by('nombre', 'id')[m
+[36m@@ -33,7 +35,7 @@[m [mdef lista_empresas(request):[m
+         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)[m
+ [m
+ @api_view(['GET', 'PUT', 'PATCH', 'DELETE'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageEmpresas])[m
+ def detalle_empresa(request, pk):[m
+     empresa = get_object_or_404(Empresa, pk=pk)[m
+ [m
+[1mdiff --git a/backend/apps/habitaciones/views.py b/backend/apps/habitaciones/views.py[m
+[1mindex c1c881d..af58418 100644[m
+[1m--- a/backend/apps/habitaciones/views.py[m
+[1m+++ b/backend/apps/habitaciones/views.py[m
+[36m@@ -15,6 +15,7 @@[m [mfrom apps.cache_utils import ([m
+     TTL_CATALOGOS,[m
+ )[m
+ from apps.utils import mensaje_error_validacion[m
+[32m+[m[32mfrom apps.usuarios.permissions import CanManageHabitaciones[m
+ [m
+ from . import services[m
+ from .models import Habitacion[m
+[36m@@ -28,7 +29,7 @@[m [mlogger = logging.getLogger(__name__)[m
+ [m
+ [m
+ @api_view(['GET', 'POST'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageHabitaciones])[m
+ @parser_classes([JSONParser, FormParser, MultiPartParser])[m
+ def lista_habitaciones(request):[m
+     if request.method == 'GET':[m
+[36m@@ -55,7 +56,7 @@[m [mdef lista_habitaciones(request):[m
+         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)[m
+ [m
+ @api_view(['GET', 'PUT', 'PATCH'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageHabitaciones])[m
+ @parser_classes([JSONParser, FormParser, MultiPartParser])[m
+ def detalle_habitacion(request, pk):[m
+     habitacion = get_object_or_404(Habitacion, pk=pk)[m
+[36m@@ -73,7 +74,7 @@[m [mdef detalle_habitacion(request, pk):[m
+         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)[m
+ [m
+ @api_view(['POST'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageHabitaciones])[m
+ def cambiar_estado_habitacion(request, pk):[m
+     habitacion = get_object_or_404(Habitacion, pk=pk)[m
+ [m
+[36m@@ -102,7 +103,8 @@[m [mdef cambiar_estado_habitacion(request, pk):[m
+                 es_emergencia=es_emergencia, usuario=request.user[m
+             )[m
+     except ValueError as exc:[m
+[31m-        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)[m
+[32m+[m[32m        # No exponer detalles internos de la máquina de estados[m
+[32m+[m[32m        return Response({'error': 'Transición de estado no permitida.'}, status=status.HTTP_400_BAD_REQUEST)[m
+     except ValidationError as exc:[m
+         return Response([m
+             {'error': mensaje_error_validacion(exc)},[m
+[36m@@ -117,6 +119,7 @@[m [mdef verificar_disponibilidad(request, pk):[m
+     disponible = services.esta_disponible(pk)[m
+     return Response({'disponible': disponible})[m
+ [m
+[32m+[m
+ @api_view(['GET'])[m
+ @permission_classes([IsAuthenticated])[m
+ def listar_disponibles_view(request):[m
+[1mdiff --git a/backend/apps/inventario/views.py b/backend/apps/inventario/views.py[m
+[1mindex 43e5394..5108719 100644[m
+[1m--- a/backend/apps/inventario/views.py[m
+[1m+++ b/backend/apps/inventario/views.py[m
+[36m@@ -6,6 +6,7 @@[m [mfrom django.shortcuts import get_object_or_404[m
+ from django.core.exceptions import ValidationError[m
+ [m
+ from apps.utils import mensaje_error_validacion, parsear_limite[m
+[32m+[m[32mfrom apps.usuarios.permissions import CanManageInventario[m
+ [m
+ from .models import Producto[m
+ from .serializers import ([m
+[36m@@ -20,7 +21,7 @@[m [mfrom . import services[m
+ # Productos -------------------------------------------------------[m
+ [m
+ @api_view(['GET', 'POST'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageInventario])[m
+ def productos_lista(request):[m
+     if request.method == 'GET':[m
+         categoria = request.query_params.get('categoria')[m
+[36m@@ -41,7 +42,7 @@[m [mdef productos_lista(request):[m
+ [m
+ [m
+ @api_view(['GET', 'PUT', 'PATCH', 'DELETE'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageInventario])[m
+ def producto_detalle(request, pk):[m
+     producto = get_object_or_404(Producto, pk=pk)[m
+ [m
+[36m@@ -68,11 +69,8 @@[m [mdef producto_detalle(request, pk):[m
+ # Movimientos -----------------------------------------------------[m
+ [m
+ @api_view(['GET'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageInventario])[m
+ def movimientos_lista(request):[m
+[31m-    # Solo admin puede ver movimientos[m
+[31m-    if request.user.role != 'admin':[m
+[31m-        return Response({'error': 'Acceso denegado.'}, status=status.HTTP_403_FORBIDDEN)[m
+     producto_id = request.query_params.get('producto_id')[m
+     movimientos = services.listar_movimientos(producto_id=producto_id)[m
+     limite = parsear_limite(request, default=200, maximo=1000)[m
+[36m@@ -81,10 +79,8 @@[m [mdef movimientos_lista(request):[m
+ [m
+ [m
+ @api_view(['POST'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageInventario])[m
+ def registrar_entrada_view(request):[m
+[31m-    if request.user.role != 'admin':[m
+[31m-        return Response({'error': 'Solo el administrador puede registrar entradas.'}, status=status.HTTP_403_FORBIDDEN)[m
+     serializer = EntradaSerializer(data=request.data)[m
+     if serializer.is_valid():[m
+         try:[m
+[36m@@ -103,10 +99,8 @@[m [mdef registrar_entrada_view(request):[m
+ [m
+ [m
+ @api_view(['POST'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageInventario])[m
+ def registrar_ajuste_view(request):[m
+[31m-    if request.user.role != 'admin':[m
+[31m-        return Response({'error': 'Solo el administrador puede realizar ajustes.'}, status=status.HTTP_403_FORBIDDEN)[m
+     serializer = AjusteSerializer(data=request.data)[m
+     if serializer.is_valid():[m
+         try:[m
+[36m@@ -127,10 +121,7 @@[m [mdef registrar_ajuste_view(request):[m
+ # Alertas ---------------------------------------------------------[m
+ [m
+ @api_view(['GET'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanManageInventario])[m
+ def productos_bajos_count(request):[m
+[31m-    # Solo admin, pero si se llama desde el dashboard y el recepcionista no debería verlo, se protege[m
+[31m-    if request.user.role != 'admin':[m
+[31m-        return Response({'error': 'Acceso denegado.'}, status=status.HTTP_403_FORBIDDEN)[m
+     count = services.productos_bajos()[m
+     return Response({'productos_bajos': count})[m
+\ No newline at end of file[m
+[1mdiff --git a/backend/apps/reportes/views.py b/backend/apps/reportes/views.py[m
+[1mindex ae13d6c..e774e2c 100644[m
+[1m--- a/backend/apps/reportes/views.py[m
+[1m+++ b/backend/apps/reportes/views.py[m
+[36m@@ -15,9 +15,10 @@[m [mfrom .serializers import ([m
+ )[m
+ from .pdf_services import generar_hoja_huesped, generar_registro_reservaciones_semanal, generar_cierre_caja_pdf[m
+ from apps.reservaciones.models import Reservacion[m
+[32m+[m[32mfrom apps.usuarios.permissions import CanViewReportes[m
+ [m
+ @api_view(['GET'])[m
+[31m-@permission_classes([IsAuthenticated])[m
+[32m+[m[32m@permission_classes([IsAuthenticated, CanViewReportes])[m
+ def detalle_diario(request):[m
+     fecha_str = request.query_params.get('fecha')[m
+     if not fecha_str:[m
+[1mdiff --git a/backend/apps/usuarios/middleware.py b/backend/apps/usuarios/middleware.py[m
+[1mindex ba48318..75d5ed4 100644[m
+[1m--- a/backend/apps/usuarios/middleware.py[m
+[1m+++ b/backend/apps/usuarios/middleware.py[m
+[36m@@ -59,6 +59,11 @@[m [mclass CookieAuthCSRFMiddleware:[m
+     def _requires_csrf(self, request) -> bool:[m
+         if request.method in SAFE_METHODS:[m
+             return False[m
+[32m+[m[32m        # Si la petición trae header Authorization: Token válido, no requiere CSRF.[m
+[32m+[m[32m        # El token en header no puede ser fijado por un sitio externo (no es cookie).[m
+[32m+[m[32m        auth_header = request.META.get('HTTP_AUTHORIZATION', '')[m
+[32m+[m[32m        if auth_header.startswith('Token '):[m
+[32m+[m[32m            return False[m
+         if not request.COOKIES.get(settings.AUTH_TOKEN_COOKIE_NAME):[m
+             return False[m
+         path = request.path_info[m
+[1mdiff --git a/backend/apps/usuarios/views.py b/backend/apps/usuarios/views.py[m
+[1mindex 45da5c1..bafd6d8 100644[m
+[1m--- a/backend/apps/usuarios/views.py[m
+[1m+++ b/backend/apps/usuarios/views.py[m
+[36m@@ -107,7 +107,7 @@[m [mdef login_view(request):[m
+     token, _ = Token.objects.get_or_create(user=user)[m
+ [m
+     response = Response([m
+[31m-        {'user': UserSerializer(user).data},[m
+[32m+[m[32m        {'user': UserSerializer(user).data, 'token': token.key},[m
+         status=status.HTTP_200_OK,[m
+     )[m
+     _set_auth_cookie(response, token)[m
+[36m@@ -136,7 +136,12 @@[m [mdef logout_view(request):[m
+ @permission_classes([IsAuthenticated])[m
+ def profile_view(request):[m
+     serializer = UserSerializer(request.user)[m
+[31m-    return Response(serializer.data)[m
+[32m+[m[32m    data = serializer.data[m
+[32m+[m[32m    # Incluir el token actual para que el frontend pueda usarlo en el header[m
+[32m+[m[32m    # Authorization y evitar validación CSRF en peticiones cross-site.[m
+[32m+[m[32m    if hasattr(request, 'auth') and request.auth:[m
+[32m+[m[32m        data['token'] = request.auth.key[m
+[32m+[m[32m    return Response(data)[m
+ [m
+ [m
+ @api_view(['POST'])[m
+[1mdiff --git a/backend/config/settings.py b/backend/config/settings.py[m
+[1mindex cec719e..fa9fa69 100644[m
+[1m--- a/backend/config/settings.py[m
+[1m+++ b/backend/config/settings.py[m
+[36m@@ -314,10 +314,14 @@[m [mREST_FRAMEWORK = {[m
+ [m
+ # --- CONFIGURACIÓN DE CORS Y CSRF ---[m
+ CORS_ALLOW_CREDENTIALS = True[m
+[31m-CORS_ALLOWED_ORIGINS = os.environ.get([m
+[31m-    'CORS_ORIGINS',[m
+[31m-    'https://salma-suites-pms.vercel.app,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173'[m
+[31m-).split(',')[m
+[32m+[m[32mCORS_ALLOWED_ORIGINS = [[m
+[32m+[m[32m    origin.strip()[m
+[32m+[m[32m    for origin in os.environ.get([m
+[32m+[m[32m        'CORS_ORIGINS',[m
+[32m+[m[32m        'https://salma-suites-pms.vercel.app,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173'[m
+[32m+[m[32m    ).split(',')[m
+[32m+[m[32m    if origin.strip()[m
+[32m+[m[32m][m
+ CORS_ALLOW_HEADERS = [[m
+     'accept',[m
+     'accept-encoding',[m
+[36m@@ -332,10 +336,14 @@[m [mCORS_ALLOW_HEADERS = [[m
+     'idempotency-key',[m
+ ][m
+ [m
+[31m-CSRF_TRUSTED_ORIGINS = os.environ.get([m
+[31m-    'CSRF_ORIGINS',[m
+[31m-    'https://salma-suites-pms.vercel.app,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173'[m
+[31m-).split(',')[m
+[32m+[m[32mCSRF_TRUSTED_ORIGINS = [[m
+[32m+[m[32m    origin.strip()[m
+[32m+[m[32m    for origin in os.environ.get([m
+[32m+[m[32m        'CSRF_ORIGINS',[m
+[32m+[m[32m        'https://salma-suites-pms.vercel.app,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173'[m
+[32m+[m[32m    ).split(',')[m
+[32m+[m[32m    if origin.strip()[m
+[32m+[m[32m][m
+ [m
+ # --- Cookies de autenticación y CSRF ---[m
+ # Producción (Vercel + Render) es cross-site: SameSite=None + Secure.[m
+[1mdiff --git a/frontend/src/lib/services/api.ts b/frontend/src/lib/services/api.ts[m
+[1mindex 1a56c7a..8b6d15f 100644[m
+[1m--- a/frontend/src/lib/services/api.ts[m
+[1m+++ b/frontend/src/lib/services/api.ts[m
+[36m@@ -2,6 +2,18 @@[m [mconst API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api';[m
+ [m
+ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);[m
+ [m
+[32m+[m[32m// Token de autenticación en memoria (no en localStorage) para adjuntar[m
+[32m+[m[32m// Authorization: Token en peticiones y evitar depender solo de cookies cross-site.[m
+[32m+[m[32mlet authToken: string | null = null;[m
+[32m+[m
+[32m+[m[32mexport function setAuthToken(token: string | null): void {[m
+[32m+[m[32m    authToken = token;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mexport function getAuthToken(): string | null {[m
+[32m+[m[32m    return authToken;[m
+[32m+[m[32m}[m
+[32m+[m
+ /**[m
+  * El backend expone un token CSRF en la cookie `csrftoken` (no HttpOnly).[m
+  * El patrón double-submit exige enviarlo de vuelta en `X-CSRFToken` para[m
+[36m@@ -43,6 +55,12 @@[m [mexport async function apiFetch<T = unknown>([m
+         headers['Content-Type'] = 'application/json';[m
+     }[m
+ [m
+[32m+[m[32m    // Adjuntar Authorization: Token si está disponible (evita CSRF en backend[m
+[32m+[m[32m    // cuando la autenticación viene por header en lugar de cookie).[m
+[32m+[m[32m    if (authToken) {[m
+[32m+[m[32m        headers['Authorization'] = `Token ${authToken}`;[m
+[32m+[m[32m    }[m
+[32m+[m
+     if (!SAFE_METHODS.has(method)) {[m
+         const csrfToken = getCsrfToken();[m
+         if (csrfToken) {[m
+[1mdiff --git a/frontend/src/lib/stores/auth.svelte.ts b/frontend/src/lib/stores/auth.svelte.ts[m
+[1mindex 8bbf800..62d169c 100644[m
+[1m--- a/frontend/src/lib/stores/auth.svelte.ts[m
+[1m+++ b/frontend/src/lib/stores/auth.svelte.ts[m
+[36m@@ -1,4 +1,4 @@[m
+[31m-import { apiFetch } from '$lib/services/api';[m
+[32m+[m[32mimport { apiFetch, setAuthToken, getAuthToken } from '$lib/services/api';[m
+ import { goto, invalidateAll } from '$app/navigation';[m
+ [m
+ export interface User {[m
+[36m@@ -22,10 +22,16 @@[m [mexport const auth = {[m
+         if (user) return;[m
+ [m
+         try {[m
+[31m-            const profile = await apiFetch<User>('/auth/profile/');[m
+[31m-            user = profile;[m
+[32m+[m[32m            const profile = await apiFetch<User & { token?: string }>('/auth/profile/');[m
+[32m+[m[32m            if (profile.token) {[m
+[32m+[m[32m                setAuthToken(profile.token);[m
+[32m+[m[32m            }[m
+[32m+[m[32m            // Eliminar token del objeto user antes de guardarlo[m
+[32m+[m[32m            const { token, ...userData } = profile;[m
+[32m+[m[32m            user = userData as User;[m
+         } catch {[m
+             user = null;[m
+[32m+[m[32m            setAuthToken(null);[m
+         } finally {[m
+             loading = false;[m
+         }[m
+[36m@@ -34,14 +40,13 @@[m [mexport const auth = {[m
+     async login(username: string, password: string): Promise<User> {[m
+         loading = true;[m
+         try {[m
+[31m-            // El backend deja la sesión en una cookie HttpOnly; el token[m
+[31m-            // nunca viaja en el JSON ni se guarda en localStorage.[m
+[31m-            const data = await apiFetch<{ user: User }>('/auth/login/', {[m
+[32m+[m[32m            const data = await apiFetch<{ user: User; token: string }>('/auth/login/', {[m
+                 method: 'POST',[m
+                 body: JSON.stringify({ username, password }),[m
+             });[m
+ [m
+             user = data.user;[m
+[32m+[m[32m            setAuthToken(data.token);[m
+             return data.user;[m
+         } finally {[m
+             loading = false;[m
+[36m@@ -55,6 +60,7 @@[m [mexport const auth = {[m
+         }[m
+ [m
+         user = null;[m
+[32m+[m[32m        setAuthToken(null);[m
+ [m
+         await invalidateAll();[m
+         await goto('/login', { replaceState: true });[m
+[36m@@ -64,4 +70,5 @@[m [mexport const auth = {[m
+     get loading() { return loading; },[m
+     get isAuthenticated() { return !!user; },[m
+     get isAdmin() { return user?.role === 'admin'; },[m
+[32m+[m[32m    get token() { return getAuthToken(); },[m
+ };[m
+[1mdiff --git a/frontend/src/routes/+layout.svelte b/frontend/src/routes/+layout.svelte[m
+[1mindex 82225b3..430e5b3 100644[m
+[1m--- a/frontend/src/routes/+layout.svelte[m
+[1m+++ b/frontend/src/routes/+layout.svelte[m
+[36m@@ -26,7 +26,7 @@[m
+     goto('/login', { replaceState: true });[m
+   }[m
+ [m
+[31m-  function sincronizarSesion() {[m
+[32m+[m[32m  async function sincronizarSesion() {[m
+     // La sesión ya viene resuelta desde +layout.server.ts (cookie HttpOnly →[m
+     // /auth/profile). Se reutiliza data.user y no se repite la petición.[m
+     if (data?.user) {[m
+[36m@@ -41,9 +41,16 @@[m
+       return;[m
+     }[m
+ [m
+[32m+[m[32m    // En rutas privadas sin data.user (ej. recarga F5 con cookie válida[m
+[32m+[m[32m    // pero SSR falló o no hubo token en la petición servidor), intentamos[m
+[32m+[m[32m    // rehidratar la sesión llamando a /auth/profile desde el cliente antes[m
+[32m+[m[32m    // de redirigir al login.[m
+     if (!auth.user) {[m
+[31m-      auth.init(null);[m
+[31m-      redirigirAlLogin();[m
+[32m+[m[32m      await auth.hydrate();[m
+[32m+[m[32m      if (!auth.user) {[m
+[32m+[m[32m        auth.init(null);[m
+[32m+[m[32m        redirigirAlLogin();[m
+[32m+[m[32m      }[m
+     }[m
+   }[m
+ [m
+[1mdiff --git a/frontend/src/routes/dashboard/+page.svelte b/frontend/src/routes/dashboard/+page.svelte[m
+[1mindex c7f5518..89f6634 100644[m
+[1m--- a/frontend/src/routes/dashboard/+page.svelte[m
+[1m+++ b/frontend/src/routes/dashboard/+page.svelte[m
+[36m@@ -1,5 +1,6 @@[m
+ <script lang="ts">[m
+     import { onMount, onDestroy } from 'svelte';[m
+[32m+[m[32m    import { browser } from '$app/environment';[m
+     import { apiFetch } from '$lib/services/api';[m
+     import WelcomeBanner from '$components/dashboard/WelcomeBanner.svelte';[m
+     import KPICard from '$components/dashboard/KPICard.svelte';[m
+[36m@@ -77,6 +78,7 @@[m
+     }[m
+ [m
+     function iniciarPolling() {[m
+[32m+[m[32m        if (!browser) return;[m
+         detenerPolling();[m
+         // No mantener tráfico en segundo plano con la pestaña oculta.[m
+         if (document.hidden) return;[m
+[36m@@ -84,6 +86,7 @@[m
+     }[m
+ [m
+     function alCambiarVisibilidad() {[m
+[32m+[m[32m        if (!browser) return;[m
+         if (document.hidden) {[m
+             detenerPolling();[m
+         } else {[m
+[36m@@ -95,12 +98,16 @@[m
+     onMount(() => {[m
+         cargarDatos();[m
+         iniciarPolling();[m
+[31m-        document.addEventListener('visibilitychange', alCambiarVisibilidad);[m
+[32m+[m[32m        if (browser) {[m
+[32m+[m[32m            document.addEventListener('visibilitychange', alCambiarVisibilidad);[m
+[32m+[m[32m        }[m
+     });[m
+ [m
+     onDestroy(() => {[m
+         detenerPolling();[m
+[31m-        document.removeEventListener('visibilitychange', alCambiarVisibilidad);[m
+[32m+[m[32m        if (browser) {[m
+[32m+[m[32m            document.removeEventListener('visibilitychange', alCambiarVisibilidad);[m
+[32m+[m[32m        }[m
+     });[m
+ </script>[m
+ [m
+[1mdiff --git a/frontend/src/routes/recuperar/+page.svelte b/frontend/src/routes/recuperar/+page.svelte[m
+[1mindex 865d2c5..3ccaedc 100644[m
+[1m--- a/frontend/src/routes/recuperar/+page.svelte[m
+[1m+++ b/frontend/src/routes/recuperar/+page.svelte[m
+[36m@@ -1,5 +1,6 @@[m
+ <script lang="ts">[m
+   import { onMount } from 'svelte';[m
+[32m+[m[32m  import { goto } from '$app/navigation';[m
+   import { page } from '$app/stores';[m
+   import { toast } from '$lib/stores/toast';[m
+   import CardHotel from '$components/ui/Card.svelte';[m
+[36m@@ -121,7 +122,7 @@[m
+       toast.success('Contraseña actualizada. Redirigiendo…');[m
+       successMsg = 'Contraseña actualizada. Redirigiendo…';[m
+       setTimeout(() => {[m
+[31m-        window.location.href = '/login?passwordChanged=true';[m
+[32m+[m[32m        goto('/login?passwordChanged=true', { replaceState: true });[m
+       }, 2000);[m
+     } catch (err: any) {[m
+       error = err.message || 'Error al reestablecer';[m

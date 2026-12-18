@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
   import { page } from '$app/stores';
   import { toast } from '$lib/stores/toast';
   import CardHotel from '$components/ui/Card.svelte';
@@ -121,7 +122,7 @@
       toast.success('Contraseña actualizada. Redirigiendo…');
       successMsg = 'Contraseña actualizada. Redirigiendo…';
       setTimeout(() => {
-        window.location.href = '/login?passwordChanged=true';
+        goto('/login?passwordChanged=true', { replaceState: true });
       }, 2000);
     } catch (err: any) {
       error = err.message || 'Error al reestablecer';

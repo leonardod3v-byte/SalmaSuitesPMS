@@ -107,7 +107,7 @@ def login_view(request):
     token, _ = Token.objects.get_or_create(user=user)
 
     response = Response(
-        {'user': UserSerializer(user).data},
+        {'user': UserSerializer(user).data, 'token': token.key},
         status=status.HTTP_200_OK,
     )
     _set_auth_cookie(response, token)
@@ -136,7 +136,12 @@ def logout_view(request):
 @permission_classes([IsAuthenticated])
 def profile_view(request):
     serializer = UserSerializer(request.user)
-    return Response(serializer.data)
+    data = serializer.data
+    # Incluir el token actual para que el frontend pueda usarlo en el header
+    # Authorization y evitar validación CSRF en peticiones cross-site.
+    if hasattr(request, 'auth') and request.auth:
+        data['token'] = request.auth.key
+    return Response(data)
 
 
 @api_view(['POST'])

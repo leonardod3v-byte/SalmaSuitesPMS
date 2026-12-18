@@ -2,6 +2,7 @@ from django.core.cache import cache
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import viewsets
 from rest_framework.response import Response
+from apps.usuarios.permissions import CanManageConfiguracion
 
 from apps.cache_utils import KEY_OCUPACIONES, TTL_CATALOGOS
 
@@ -12,7 +13,7 @@ from .serializers import OcupacionSerializer
 class OcupacionViewSet(viewsets.ModelViewSet):
     queryset = Ocupacion.objects.all().order_by('nombre')
     serializer_class = OcupacionSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanManageConfiguracion]
     pagination_class = None
 
     def list(self, request, *args, **kwargs):

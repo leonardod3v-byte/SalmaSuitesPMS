@@ -314,10 +314,14 @@ REST_FRAMEWORK = {
 
 # --- CONFIGURACIÓN DE CORS Y CSRF ---
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOWED_ORIGINS = os.environ.get(
-    'CORS_ORIGINS',
-    'https://salma-suites-pms.vercel.app,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173'
-).split(',')
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get(
+        'CORS_ORIGINS',
+        'https://salma-suites-pms.vercel.app,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173'
+    ).split(',')
+    if origin.strip()
+]
 CORS_ALLOW_HEADERS = [
     'accept',
     'accept-encoding',
@@ -332,10 +336,14 @@ CORS_ALLOW_HEADERS = [
     'idempotency-key',
 ]
 
-CSRF_TRUSTED_ORIGINS = os.environ.get(
-    'CSRF_ORIGINS',
-    'https://salma-suites-pms.vercel.app,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173'
-).split(',')
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get(
+        'CSRF_ORIGINS',
+        'https://salma-suites-pms.vercel.app,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173,http://127.0.0.1:4173'
+    ).split(',')
+    if origin.strip()
+]
 
 # --- Cookies de autenticación y CSRF ---
 # Producción (Vercel + Render) es cross-site: SameSite=None + Secure.

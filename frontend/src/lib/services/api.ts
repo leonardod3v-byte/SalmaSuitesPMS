@@ -2,6 +2,18 @@ const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000/api';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE']);
 
+// Token de autenticación en memoria (no en localStorage) para adjuntar
+// Authorization: Token en peticiones y evitar depender solo de cookies cross-site.
+let authToken: string | null = null;
+
+export function setAuthToken(token: string | null): void {
+    authToken = token;
+}
+
+export function getAuthToken(): string | null {
+    return authToken;
+}
+
 /**
  * El backend expone un token CSRF en la cookie `csrftoken` (no HttpOnly).
  * El patrón double-submit exige enviarlo de vuelta en `X-CSRFToken` para
@@ -41,6 +53,12 @@ export async function apiFetch<T = unknown>(
 
     if (!(options.body instanceof FormData)) {
         headers['Content-Type'] = 'application/json';
+    }
+
+    // Adjuntar Authorization: Token si está disponible (evita CSRF en backend
+    // cuando la autenticación viene por header en lugar de cookie).
+    if (authToken) {
+        headers['Authorization'] = `Token ${authToken}`;
     }
 
     if (!SAFE_METHODS.has(method)) {

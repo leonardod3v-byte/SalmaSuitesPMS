@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount, onDestroy } from 'svelte';
+    import { browser } from '$app/environment';
     import { apiFetch } from '$lib/services/api';
     import WelcomeBanner from '$components/dashboard/WelcomeBanner.svelte';
     import KPICard from '$components/dashboard/KPICard.svelte';
@@ -77,6 +78,7 @@
     }
 
     function iniciarPolling() {
+        if (!browser) return;
         detenerPolling();
         // No mantener tráfico en segundo plano con la pestaña oculta.
         if (document.hidden) return;
@@ -84,6 +86,7 @@
     }
 
     function alCambiarVisibilidad() {
+        if (!browser) return;
         if (document.hidden) {
             detenerPolling();
         } else {
@@ -95,12 +98,16 @@
     onMount(() => {
         cargarDatos();
         iniciarPolling();
-        document.addEventListener('visibilitychange', alCambiarVisibilidad);
+        if (browser) {
+            document.addEventListener('visibilitychange', alCambiarVisibilidad);
+        }
     });
 
     onDestroy(() => {
         detenerPolling();
-        document.removeEventListener('visibilitychange', alCambiarVisibilidad);
+        if (browser) {
+            document.removeEventListener('visibilitychange', alCambiarVisibilidad);
+        }
     });
 </script>
 

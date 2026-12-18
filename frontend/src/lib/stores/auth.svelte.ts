@@ -1,4 +1,4 @@
-import { apiFetch } from '$lib/services/api';
+import { apiFetch, setAuthToken, getAuthToken } from '$lib/services/api';
 import { goto, invalidateAll } from '$app/navigation';
 
 export interface User {
@@ -22,10 +22,16 @@ export const auth = {
         if (user) return;
 
         try {
-            const profile = await apiFetch<User>('/auth/profile/');
-            user = profile;
+            const profile = await apiFetch<User & { token?: string }>('/auth/profile/');
+            if (profile.token) {
+                setAuthToken(profile.token);
+            }
+            // Eliminar token del objeto user antes de guardarlo
+            const { token, ...userData } = profile;
+            user = userData as User;
         } catch {
             user = null;
+            setAuthToken(null);
         } finally {
             loading = false;
         }
@@ -34,14 +40,13 @@ export const auth = {
     async login(username: string, password: string): Promise<User> {
         loading = true;
         try {
-            // El backend deja la sesión en una cookie HttpOnly; el token
-            // nunca viaja en el JSON ni se guarda en localStorage.
-            const data = await apiFetch<{ user: User }>('/auth/login/', {
+            const data = await apiFetch<{ user: User; token: string }>('/auth/login/', {
                 method: 'POST',
                 body: JSON.stringify({ username, password }),
             });
 
             user = data.user;
+            setAuthToken(data.token);
             return data.user;
         } finally {
             loading = false;
@@ -55,6 +60,7 @@ export const auth = {
         }
 
         user = null;
+        setAuthToken(null);
 
         await invalidateAll();
         await goto('/login', { replaceState: true });
@@ -64,4 +70,5 @@ export const auth = {
     get loading() { return loading; },
     get isAuthenticated() { return !!user; },
     get isAdmin() { return user?.role === 'admin'; },
+    get token() { return getAuthToken(); },
 };

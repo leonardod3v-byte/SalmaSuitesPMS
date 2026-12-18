@@ -59,6 +59,11 @@ class CookieAuthCSRFMiddleware:
     def _requires_csrf(self, request) -> bool:
         if request.method in SAFE_METHODS:
             return False
+        # Si la petición trae header Authorization: Token válido, no requiere CSRF.
+        # El token en header no puede ser fijado por un sitio externo (no es cookie).
+        auth_header = request.META.get('HTTP_AUTHORIZATION', '')
+        if auth_header.startswith('Token '):
+            return False
         if not request.COOKIES.get(settings.AUTH_TOKEN_COOKIE_NAME):
             return False
         path = request.path_info

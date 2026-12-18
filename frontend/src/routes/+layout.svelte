@@ -26,7 +26,7 @@
     goto('/login', { replaceState: true });
   }
 
-  function sincronizarSesion() {
+  async function sincronizarSesion() {
     // La sesión ya viene resuelta desde +layout.server.ts (cookie HttpOnly →
     // /auth/profile). Se reutiliza data.user y no se repite la petición.
     if (data?.user) {
@@ -41,9 +41,16 @@
       return;
     }
 
+    // En rutas privadas sin data.user (ej. recarga F5 con cookie válida
+    // pero SSR falló o no hubo token en la petición servidor), intentamos
+    // rehidratar la sesión llamando a /auth/profile desde el cliente antes
+    // de redirigir al login.
     if (!auth.user) {
-      auth.init(null);
-      redirigirAlLogin();
+      await auth.hydrate();
+      if (!auth.user) {
+        auth.init(null);
+        redirigirAlLogin();
+      }
     }
   }
 

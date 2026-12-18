@@ -15,6 +15,7 @@ from apps.cache_utils import (
     TTL_CATALOGOS,
 )
 from apps.utils import mensaje_error_validacion
+from apps.usuarios.permissions import CanManageHabitaciones
 
 from . import services
 from .models import Habitacion
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 
 @api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageHabitaciones])
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 def lista_habitaciones(request):
     if request.method == 'GET':
@@ -55,7 +56,7 @@ def lista_habitaciones(request):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 @api_view(['GET', 'PUT', 'PATCH'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageHabitaciones])
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 def detalle_habitacion(request, pk):
     habitacion = get_object_or_404(Habitacion, pk=pk)
@@ -73,7 +74,7 @@ def detalle_habitacion(request, pk):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, CanManageHabitaciones])
 def cambiar_estado_habitacion(request, pk):
     habitacion = get_object_or_404(Habitacion, pk=pk)
 
@@ -102,7 +103,8 @@ def cambiar_estado_habitacion(request, pk):
                 es_emergencia=es_emergencia, usuario=request.user
             )
     except ValueError as exc:
-        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        # No exponer detalles internos de la máquina de estados
+        return Response({'error': 'Transición de estado no permitida.'}, status=status.HTTP_400_BAD_REQUEST)
     except ValidationError as exc:
         return Response(
             {'error': mensaje_error_validacion(exc)},
@@ -116,6 +118,7 @@ def cambiar_estado_habitacion(request, pk):
 def verificar_disponibilidad(request, pk):
     disponible = services.esta_disponible(pk)
     return Response({'disponible': disponible})
+
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
